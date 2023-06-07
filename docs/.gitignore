@@ -1,0 +1,7 @@
+# dependencies
+/node_modules/
+
+# generated files
+/.next/
+/dist/
+/next-env.d.ts

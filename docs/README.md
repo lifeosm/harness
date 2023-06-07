@@ -1,0 +1,89 @@
+# harness.octolab.org
+
+A one-page site about harness, on Next.js 16 exported as static files for
+GitHub Pages. No docs theme yet: it is a landing page, and Nextra can come in
+when there are guides to write.
+
+## Run locally
+
+Use Node 24 (the CI version). From the repository root:
+
+```sh
+./Taskfile docs install           # npm ci, skipped while the lockfile is unchanged
+./Taskfile docs dev               # http://localhost:3000, with hot reload
+./Taskfile docs publish -- serve  # the static export, served as Pages serves it, at http://localhost:4173
+```
+
+`publish` builds for `https://harness.octolab.org/` unless `SITE_URL` says
+otherwise. To smoke-test the local copy, build it for its own address:
+
+```sh
+SITE_URL=http://localhost:4173/ ./Taskfile docs publish -- serve
+node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in another terminal
+```
+
+## Edit the content
+
+| Location | Purpose |
+| --- | --- |
+| `content.mjs` | Every word of the page: problems, the loop, principles, the two agents, the roadmap, LifeOS |
+| `app/page.jsx` | The order of the sections and their markup |
+| `app/globals.css` | Palette, layout and the CSS animations |
+| `app/layout.jsx` | Fonts, title, description and social metadata |
+| `app/not-found.jsx` | The 404 page |
+| `components/starfield.jsx` | The canvas sky: warp on scroll, parallax on pointer, comets |
+| `components/orbit.jsx` | Claude Code and Codex orbiting the harness core |
+| `components/loop.jsx` | The five stages of the loop |
+| `components/terminal.jsx` | The typed sketch of the planned CLI |
+| `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
+| `public/og.png` | The social preview, rendered from `scripts/og.html` |
+
+Keep the page honest: harness is in design. Describe planned features as
+planned, keep the CLI sample on made-up sessions, and check facts about Claude
+Code and Codex against their documentation before stating them.
+
+Every animation stops under `prefers-reduced-motion: reduce`: the canvas
+draws one frame, the loop and the terminal show their content at rest. Keep
+it so for anything new.
+
+## Social preview
+
+`public/og.png`, 1200×630, is rendered from `scripts/og.html` with headless
+Chrome. playwright-core is not a dependency of the site:
+
+```sh
+PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core/index.mjs \
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+node docs/scripts/og.mjs
+```
+
+## First deployment
+
+The workflow refuses to build while GitHub disagrees with
+[`.github/settings.json`](../.github/settings.json), so Pages is set up before
+the first push to `main`. DNS is already in place: `harness.octolab.org` is a
+CNAME of `lifeosm.github.io`, and the domain is verified for the organization.
+
+1. Turn Pages on, built by GitHub Actions:
+   `gh api -X POST repos/lifeosm/harness/pages -f build_type=workflow`
+2. Set the custom domain:
+   `gh api -X PUT repos/lifeosm/harness/pages -f cname=harness.octolab.org`
+3. Wait for the certificate (`gh api repos/lifeosm/harness/pages --jq .https_certificate.state`
+   says `approved`), then enforce HTTPS:
+   `gh api -X PUT repos/lifeosm/harness/pages -F https_enforced=true`
+4. Require actions pinned by SHA, as the workflows are:
+   `gh api -X PUT repos/lifeosm/harness/actions/permissions -F enabled=true -f allowed_actions=all -F sha_pinning_required=true`
+5. Push `main`, or run `gh workflow run cd.docs.yml -f reason="first deployment"`.
+
+Then `node .github/scripts/site.mjs doctor` should report nothing to fix.
+Until step 3 is done, the build stops at "Check the Pages settings".
+
+## Domain
+
+The site is served from `harness.octolab.org`. The build bakes the domain into
+metadata, so `pages.cname` in [`.github/settings.json`](../.github/settings.json)
+and Settings → Pages → Custom domain must agree: the workflow stops while they
+differ. To change it, update both, then `gh workflow run cd.docs.yml -f reason="domain change"`.
+
+`node .github/scripts/site.mjs doctor` checks the Pages settings, the
+workflows and the live site, and prints the command that fixes each problem.
