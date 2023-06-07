@@ -1,0 +1,9 @@
+# agents
+.agents
+.claude
+.codex
+.mcp.json
+
+# local environment
+.env
+.DS_Store
