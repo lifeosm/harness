@@ -4,8 +4,10 @@ A thin harness for Claude Code and Codex that lets them improve on real
 practice: every session gets a verdict and a cause, and the lessons become
 better rules, skills and prompts.
 
-**Status: in design.** There is nothing to install yet. The plan and the
-reasoning behind it live on the site: <https://harness.octolab.org/>.
+**Status: iteration 1, not released.** The CLI marks sessions with a human
+verdict and keeps each one as a note; causes, tuning and measuring come
+later. The plan and the reasoning behind it live on the site:
+<https://harness.octolab.org/>.
 
 harness is part of [LifeOS](https://github.com/lifeosm), next to
 [AgentOS](https://github.com/lifeosm/agentos): an operating system where
@@ -26,10 +28,44 @@ with you; harness is how they get better at it.
 
 Transcripts are only read, never rewritten. Everything stays on your machine.
 
+## Iteration 1
+
+```sh
+cargo install --path . --root ~/.local   # or: cargo build --release
+harness init          # config, the Logbook, hooks in Claude Code and Codex
+harness key set openai
+harness with claude   # or: harness with codex [args]
+```
+
+- `harness with claude|codex [args]` runs the agent with a token. Only
+  sessions with the token get a note; the hooks do nothing for the others.
+  After the agent exits, harness asks for the result in the same terminal:
+  `success`, `failure` (with an optional why) or `wip` (Enter).
+- On the first finished turn the root session gets a note in
+  `<Logbook>/1. Stream/<agent>-<session-id>.md`. Subagents and nested
+  `claude -p` or `codex exec` runs go to its `threads`.
+- The frontmatter holds `uid`, `title`, `project`, `session` and `result`;
+  everything else is in a `json` block with the schema `harness/session@1`.
+- A session marked `success` or `failure` gets a title and its sections
+  (about, decisions, agreements, open questions) from one model in the
+  background: OpenAI Responses (`gpt-6-luna`, `store: false`) or Anthropic.
+  A failed summary is retried by `harness summarize --pending` and after the
+  next `harness with`. The headings, and so the language, of the sections
+  come from the Sparkle template `4. Resources/Assets/Templates/Content/Session.md`
+  in the Logbook; English by default.
+- `harness mark <result> [session]` and `harness wip` work without the
+  launcher; `harness hooks uninstall` removes the hooks.
+
+The settings live in `~/.config/harness/config.toml`; `track_all = true`
+turns harness on for sessions started without `harness with`. `HARNESS=off`
+in the environment turns every hook off.
+
 ## Repository
 
 | Path | What |
 | --- | --- |
+| [`src/`](src/) | The CLI, in Rust |
+| [`tests/e2e.sh`](tests/e2e.sh) | End-to-end test with the real `claude` and `codex` on temporary configs |
 | [`docs/`](docs/) | The site of harness.octolab.org: Next.js, exported as static files |
 | [`.github/workflows/cd.docs.yml`](.github/workflows/cd.docs.yml) | Builds the site and deploys it to GitHub Pages |
 | [`.github/scripts/site.mjs`](.github/scripts/site.mjs) | Checks of the Pages domain and settings, smoke test, local server |

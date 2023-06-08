@@ -2,18 +2,27 @@
 
 harness is a thin harness for Claude Code and Codex: it marks sessions with a
 verdict and a cause and turns the lessons into better rules, skills and
-prompts. It is in design; the repository holds its site for now.
+prompts. Iteration 1 of the CLI lives in `src/` (Rust); the site lives in `docs/`.
 
 ## Ground rules
 
-- Do not describe planned features as shipped. The CLI does not exist yet:
-  samples of it are sketches on made-up sessions and say so.
+- Do not describe planned features as shipped. The CLI is not released;
+  iteration 1 marks and notes sessions only. Causes, the weekly review and
+  the success rate are plans, and samples of them say so.
 - State facts about Claude Code and Codex only after checking their
   documentation; their storage formats change between versions.
 - harness reads transcripts and never rewrites them. Keep every design and
   every sample consistent with that.
 - AgentOS is a sibling project in early design. Mention it as such, without
   inventing its features.
+
+## The CLI
+
+- `cargo test` runs the unit tests; `cargo clippy --all-targets` must be clean.
+- `tests/e2e.sh` runs the real `claude` and `codex` on temporary configs;
+  with `HARNESS_OPENAI_API_KEY` set it also checks the summary.
+- A hook must stay silent and fast and always exit 0: it runs in every
+  session of the user, tracked or not.
 
 ## The site
 
