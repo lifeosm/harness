@@ -1,0 +1,259 @@
+//! harness: a human marks Claude Code and Codex sessions, and every marked
+//! session becomes a note in the Logbook.
+
+mod config;
+mod context;
+mod hook;
+mod init;
+mod keys;
+mod launcher;
+mod note;
+mod paths;
+mod state;
+mod store;
+mod summary;
+mod template;
+mod transcript;
+
+use std::io::{IsTerminal, Read};
+use std::process::ExitCode;
+
+use anyhow::{Result, bail};
+use clap::{Parser, Subcommand};
+
+use config::Config;
+
+#[derive(Parser)]
+#[command(
+    name = "harness",
+    version,
+    about = "Mark Claude Code and Codex sessions; keep them as notes in the Logbook"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create the config and the Logbook, and install the hooks.
+    Init {
+        /// Accept the proposed project aliases without asking.
+        #[arg(long)]
+        yes: bool,
+        /// Do not touch the settings of Claude Code and Codex.
+        #[arg(long)]
+        no_hooks: bool,
+    },
+    /// Run an agent as a tracked session and ask for the result after it exits.
+    #[command(trailing_var_arg = true)]
+    With {
+        /// claude or codex.
+        #[arg(value_parser = ["claude", "codex"])]
+        agent: String,
+        /// Arguments for the agent, as is.
+        #[arg(allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Set the result of a session: success, failure or wip.
+    Mark {
+        #[arg(value_parser = ["success", "failure", "wip", "s", "f", "w"])]
+        result: String,
+        /// Session key, id or its prefix. Default: the current session.
+        session: Option<String>,
+        /// Why it failed, in one line.
+        #[arg(long)]
+        why: Option<String>,
+    },
+    /// List sessions still in progress.
+    Wip,
+    /// Write the summary of marked sessions now.
+    Summarize {
+        /// Session keys, ids or prefixes.
+        sessions: Vec<String>,
+        /// Also every marked session whose summary is missing or failed.
+        #[arg(long)]
+        pending: bool,
+        /// Redo a finished summary, even over sections edited by hand.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Entry point of the hooks; reads the event on stdin.
+    #[command(hide = true)]
+    Hook {
+        #[arg(value_parser = ["claude", "codex"])]
+        agent: String,
+    },
+    /// Install, remove or show the hooks in Claude Code and Codex.
+    Hooks {
+        #[arg(value_parser = ["install", "uninstall", "status"])]
+        action: String,
+    },
+    /// Store an API key for the summary in the macOS keychain, or show which exist.
+    Key {
+        #[arg(value_parser = ["set", "status"])]
+        action: String,
+        #[arg(value_parser = ["openai", "anthropic"])]
+        provider: Option<String>,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    if let Cmd::Hook { agent } = &cli.command {
+        return ExitCode::from(hook::run(agent) as u8);
+    }
+    match run(cli.command) {
+        Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+        Err(e) => {
+            eprintln!("harness: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cmd: Cmd) -> Result<i32> {
+    match cmd {
+        Cmd::Init { yes, no_hooks } => init::run(yes, no_hooks)?,
+        Cmd::With { agent, args } => return launcher::run(&agent, &args),
+        Cmd::Mark { result, session, why } => {
+            let cfg = Config::load()?;
+            let result = launcher::parse_result(&result, "wip").unwrap_or(result);
+            let key = match session {
+                Some(q) => store::find(&cfg, &q)?,
+                None => current(&cfg)?,
+            };
+            store::mark(&cfg, &key, &result, why.as_deref())?;
+            println!("{key}: {result}");
+            if result != "wip" {
+                summary::spawn_background(std::slice::from_ref(&key));
+            }
+        }
+        Cmd::Wip => wip(&Config::load()?),
+        Cmd::Summarize {
+            sessions,
+            pending,
+            force,
+        } => {
+            let cfg = Config::load()?;
+            let mut keys = Vec::new();
+            for q in &sessions {
+                keys.push(store::find(&cfg, q)?);
+            }
+            if pending {
+                for k in summary::pending(&cfg) {
+                    if !keys.contains(&k) {
+                        keys.push(k);
+                    }
+                }
+            }
+            if keys.is_empty() && !pending {
+                bail!("name a session or pass --pending");
+            }
+            let mut failed = false;
+            for k in keys {
+                match summary::summarize(&cfg, &k, force) {
+                    Ok(m) => {
+                        failed |= m.starts_with("failed");
+                        println!("{k}: {m}");
+                    }
+                    Err(e) => {
+                        failed = true;
+                        println!("{k}: {e:#}");
+                    }
+                }
+            }
+            return Ok(failed as i32);
+        }
+        Cmd::Hook { .. } => unreachable!(),
+        Cmd::Hooks { action } => match action.as_str() {
+            "install" => init::install()?,
+            "uninstall" => init::uninstall()?,
+            _ => init::status()?,
+        },
+        Cmd::Key { action, provider } => match (action.as_str(), provider) {
+            ("set", Some(p)) => {
+                let key = read_secret(&p)?;
+                keys::set(&p, &key)?;
+                println!("{p}: stored in the keychain, service {}", keys::SERVICE);
+            }
+            ("set", None) => bail!("name the provider: openai or anthropic"),
+            _ => {
+                for p in keys::PROVIDERS {
+                    println!("{p}: {}", keys::source(p).unwrap_or("none"));
+                }
+            }
+        },
+    }
+    Ok(0)
+}
+
+/// The session `harness mark` runs in: the launcher's, or the agent's.
+fn current(cfg: &Config) -> Result<String> {
+    let env = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    if let Some(tok) = env("HARNESS_TOKEN")
+        && let Some(root) = state::load_launch(&tok).and_then(|l| l.roots.last().cloned())
+        && store::note_path(cfg, &root).exists()
+    {
+        return Ok(root);
+    }
+    let guesses = [
+        env("HARNESS_PARENT"),
+        env("CLAUDE_CODE_SESSION_ID").map(|id| store::key("claude", &id)),
+        env("CODEX_THREAD_ID").map(|id| store::key("codex", &id)),
+    ];
+    for k in guesses.into_iter().flatten() {
+        let root = state::root_of(&k).unwrap_or(k);
+        if store::note_path(cfg, &root).exists() {
+            return Ok(root);
+        }
+    }
+    bail!("not inside a tracked session: name one, see `harness wip`")
+}
+
+fn wip(cfg: &Config) {
+    let rows: Vec<_> = store::list(cfg)
+        .into_iter()
+        .filter(|(_, n)| n.get("result").as_deref().unwrap_or("wip") == "wip")
+        .collect();
+    if rows.is_empty() {
+        println!("No sessions in progress.");
+        return;
+    }
+    for (key, n) in rows {
+        let d = n.data().unwrap_or_default();
+        let started = d["started_at"].as_str().unwrap_or("").replace('T', " ");
+        let started = started.get(..16).unwrap_or(&started).to_string();
+        let asked = if d["marked_at"].is_null() { " " } else { "·" };
+        let title = n.get("title").unwrap_or_default();
+        let project = n.get("project").unwrap_or_default();
+        let (agent, id) = store::split_key(&key);
+        let short = format!("{agent}-{}", id.get(..8).unwrap_or(id));
+        println!("{started}  {asked} {short:<15}  {project:<32}  {title}");
+    }
+}
+
+fn read_secret(provider: &str) -> Result<String> {
+    let mut s = String::new();
+    if std::io::stdin().is_terminal() {
+        eprint!("{provider} API key: ");
+        let fd = libc::STDIN_FILENO;
+        // SAFETY: plain termios calls on stdin to turn echo off and back on.
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        let saved = unsafe { libc::tcgetattr(fd, &mut t) } == 0;
+        let orig = t;
+        if saved {
+            t.c_lflag &= !libc::ECHO;
+            unsafe { libc::tcsetattr(fd, libc::TCSANOW, &t) };
+        }
+        let r = std::io::stdin().read_line(&mut s);
+        if saved {
+            unsafe { libc::tcsetattr(fd, libc::TCSANOW, &orig) };
+        }
+        eprintln!();
+        r?;
+    } else {
+        std::io::stdin().read_to_string(&mut s)?;
+    }
+    Ok(s.trim().to_string())
+}

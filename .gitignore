@@ -7,3 +7,6 @@
 # local environment
 .env
 .DS_Store
+
+# rust
+/target
