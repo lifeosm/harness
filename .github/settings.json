@@ -1,0 +1,10 @@
+{
+  "pages": {
+    "cname": "harness.octolab.org",
+    "https_enforced": true,
+    "build_type": "workflow"
+  },
+  "actions": {
+    "sha_pinning_required": true
+  }
+}
