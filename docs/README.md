@@ -34,13 +34,14 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `components/starfield.jsx` | The canvas sky: warp on scroll, parallax on pointer, comets |
 | `components/orbit.jsx` | Claude Code and Codex orbiting the harness core |
 | `components/loop.jsx` | The five stages of the loop |
-| `components/terminal.jsx` | The typed sketch of the planned CLI |
+| `components/terminal.jsx` | The typed command line of v0.1.0 on made-up sessions |
 | `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
 | `public/og.png` | The social preview, rendered from `scripts/og.html` |
 
-Keep the page honest: harness is in design. Describe planned features as
-planned, keep the CLI sample on made-up sessions, and check facts about Claude
-Code and Codex against their documentation before stating them.
+Keep the page honest: v0.1.0 marks sessions and keeps notes, nothing more.
+Describe the rest as planned, keep the CLI sample on made-up sessions, and
+check facts about Claude Code and Codex against their documentation before
+stating them.
 
 Every animation stops under `prefers-reduced-motion: reduce`: the canvas
 draws one frame, the loop and the terminal show their content at rest. Keep

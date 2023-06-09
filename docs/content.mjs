@@ -1,6 +1,6 @@
 // The words of the page, kept apart from its effects. Everything here is
-// either true of Claude Code and Codex today or marked as planned: the CLI
-// does not exist yet, so the page never tells anyone to install it.
+// either true of Claude Code, Codex and harness v0.1.0 today, or marked as
+// planned: v0.1.0 marks sessions and keeps notes, nothing more.
 
 export const signals = [
   'edit rejected',
@@ -39,50 +39,50 @@ export const loop = [
   {
     key: 'work',
     title: 'Work',
-    text: 'Run Claude Code or Codex as you always do. harness listens through their own hooks and changes nothing in how you work.',
+    text: 'Start Claude Code or Codex through harness with, flags and all. Their own hooks note the session; nothing else changes in how you work.',
   },
   {
     key: 'mark',
     title: 'Mark',
-    text: 'Each session gets a status — done, wip or abandoned — and an outcome: success, partial or fail. No mark means wip, so nothing falls through.',
+    text: 'When the agent exits, harness asks in the same terminal: success, failure or wip. Enter keeps wip, so nothing falls through. The session becomes a note in your Logbook.',
   },
   {
     key: 'trace',
     title: 'Trace',
-    text: 'A cause turns a mark into a lesson: a missing or ignored rule, a weak prompt, a skill, a vague spec, the limit of the model.',
+    text: 'Planned. A cause turns a mark into a lesson: a missing or ignored rule, a weak prompt, a skill, a vague spec, the limit of the model.',
   },
   {
     key: 'tune',
     title: 'Tune',
-    text: 'A weekly review groups the failures by cause and proposes a change to CLAUDE.md, AGENTS.md, a skill or a prompt. You approve each one.',
+    text: 'Planned. A weekly review groups the failures by cause and proposes a change to CLAUDE.md, AGENTS.md, a skill or a prompt. You approve each one.',
   },
   {
     key: 'measure',
     title: 'Measure',
-    text: 'Every change gets an id. A few weeks later the success rate shows whether it helped, per project and per agent.',
+    text: 'Planned. Every change gets an id. A few weeks later the success rate shows whether it helped, per project and per agent.',
   },
 ]
 
 export const principles = [
   {
     title: 'Logs stay untouched',
-    text: 'Transcripts stay exactly as Claude Code and Codex wrote them. Marks live in a store of their own, keyed by session.',
+    text: 'Transcripts stay exactly as Claude Code and Codex wrote them. Marks live in notes of their own, one per session, in your Logbook.',
   },
   {
     title: 'One hook, two agents',
-    text: 'Both expose SessionStart, Stop and SessionEnd. One command serves them; only the readers of their logs differ.',
+    text: 'Both expose SessionStart, Stop and SubagentStart. One command serves them; only the readers of their logs differ.',
   },
   {
     title: 'No questions mid-work',
-    text: 'The end of a session never blocks. A verdict is one word, given when you choose to give it.',
+    text: 'The question comes after the agent exits, never in the middle of work. A verdict is one word, and Enter skips it.',
   },
   {
     title: 'Local first',
-    text: 'harness has no server. Marks and transcripts stay on your machine; a judge, if you want one, runs through an agent you already use.',
+    text: 'harness has no server; notes and transcripts stay on your machine. Only the dialogue of a session you marked goes to the OpenAI or Anthropic API for its summary, which they do not train on.',
   },
   {
     title: 'Evidence over vibes',
-    text: 'Git tells silence apart: a commit or a merged pull request is not a diff left alone for days.',
+    text: 'Planned. Git tells silence apart: a commit or a merged pull request is not a diff left alone for days.',
   },
   {
     title: 'You hold the pen',
@@ -97,7 +97,7 @@ export const engines = [
     rows: [
       ['sessions', '~/.claude/projects/<path>/<id>.jsonl'],
       ['resume', 'claude --resume <id>'],
-      ['hooks', 'SessionStart · Stop · SessionEnd'],
+      ['hooks', 'SessionStart · Stop · SubagentStart'],
       ['watch out', 'transcripts expire after 30 days by default'],
     ],
   },
@@ -107,42 +107,42 @@ export const engines = [
     rows: [
       ['sessions', '~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl'],
       ['resume', 'codex resume <id>'],
-      ['hooks', 'SessionStart · Stop · SessionEnd'],
+      ['hooks', 'SessionStart · Stop · SubagentStart'],
       ['watch out', 'hooks run only after you trust them in /hooks'],
     ],
   },
 ]
 
+// A note of v0.1.0, on a made-up session.
 export const record = [
-  ['agent', 'codex'],
-  ['session', '019a7f3e-…-e1c4'],
-  ['task', 'landing · harness.octolab.org'],
-  ['status', 'done'],
-  ['outcome', 'partial'],
-  ['cause', 'rule-ignored → AGENTS.md §2'],
-  ['source', 'human · confidence 1.0'],
+  ['session', 'codex-019a7f3e-…-e1c4'],
+  ['title', 'go.octolab.org hub'],
+  ['project', '@Development://hub'],
+  ['result', 'failure'],
+  ['why', 'the tests were not run'],
+  ['threads', '2 · subagent, codex exec'],
+  ['summary', 'gpt-6-luna · store: false'],
 ]
 
-// A sketch of the planned command line, on made-up sessions.
+// The command line of v0.1.0, on made-up sessions.
 export const terminal = [
+  { cmd: 'harness with codex' },
+  { out: '… the session, as without harness …' },
+  { out: 'harness · go.octolab.org hub · @Development://hub' },
+  { out: 'Result success / failure / [wip]: f', tone: 'warn' },
+  { out: 'Why (optional): the tests were not run', tone: 'warn' },
   { cmd: 'harness wip' },
-  { out: 'maintainer  release notes  2d  claude -r 4f1c' },
-  { out: 'indexit     forum topics   5h  codex resume 019a' },
-  { out: 'harness     landing page   1h  claude -r 9b2d' },
-  { cmd: 'harness label 9b2d done success' },
-  { out: '✓ landing page · done · success', tone: 'ok' },
-  { cmd: 'harness review --week' },
-  { out: '12 sessions · 7 success · 3 partial · 2 fail' },
-  { out: 'rule-missing ×2 → AGENTS.md:', tone: 'warn' },
-  { out: '  “run the tests before saying done”', tone: 'warn' },
-  { out: 'accept? [y/N] y', tone: 'ok' },
+  { out: '2026-11-28 17:10    claude-9b2d41f0  @Development://harness' },
+  { out: '2026-11-27 21:42  · codex-01a2c8e7   @Mindset' },
+  { cmd: 'harness mark success 9b2d' },
+  { out: 'claude-9b2d41f0-…: success', tone: 'ok' },
 ]
 
 export const phases = [
-  { n: '00', title: 'Foundation', text: 'This site and the plan. Do one thing today: raise cleanupPeriodDays, so Claude Code keeps transcripts past 30 days.', state: 'now' },
-  { n: '01', title: 'Core', text: 'A store of marks and readers for both logs: one list of the sessions of Claude Code and Codex.' },
-  { n: '02', title: 'Hooks', text: 'One hook for both agents: wip by default at the end, a name on resume, a one-word verdict on request.' },
-  { n: '03', title: 'WIP board', text: 'Every unfinished session across both agents, with its resume command — and the sessions a renamed folder lost.' },
+  { n: '00', title: 'Foundation', text: 'This site and the plan. Do one thing today: raise cleanupPeriodDays, so Claude Code keeps transcripts past 30 days.' },
+  { n: '01', title: 'Core', text: 'Shipped in v0.1.0: a note per session in your Logbook, with your verdict, the context a review needs and a short summary.' },
+  { n: '02', title: 'Hooks', text: 'Shipped in v0.1.0: one hook for both agents, inert until a session starts through harness with, which asks for the verdict when the agent exits.' },
+  { n: '03', title: 'WIP board', text: 'harness wip lists the sessions in progress already. Next: their resume commands, and the sessions a renamed folder lost.', state: 'now' },
   { n: '04', title: 'Auto marks', text: 'Layered signals: rejected edits and corrections, git state, then an opt-in daily judge for the rest, with its confidence.' },
   { n: '05', title: 'Review', text: 'A local queue to confirm marks in minutes a week, and the success rate per agent, project and cause.' },
   { n: '06', title: 'Self-improvement', text: 'Failures grouped by cause become proposed edits to rules, skills and prompts, each measured afterwards.' },

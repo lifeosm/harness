@@ -1,13 +1,13 @@
 # AGENTS.md
 
 harness is a thin harness for Claude Code and Codex: it marks sessions with a
-verdict and a cause and turns the lessons into better rules, skills and
-prompts. Iteration 1 of the CLI lives in `src/` (Rust); the site lives in `docs/`.
+human verdict and keeps them as notes; causes and better rules, skills and
+prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 
 ## Ground rules
 
-- Do not describe planned features as shipped. The CLI is not released;
-  iteration 1 marks and notes sessions only. Causes, the weekly review and
+- Do not describe planned features as shipped. v0.1.0 marks and notes
+  sessions only. Causes, the weekly review and
   the success rate are plans, and samples of them say so.
 - State facts about Claude Code and Codex only after checking their
   documentation; their storage formats change between versions.
@@ -35,6 +35,36 @@ The site lives in `docs/` and is described in [docs/README.md](docs/README.md).
 - Every animation must stop under `prefers-reduced-motion: reduce`.
 - No new runtime dependencies without a reason: the page runs on Next.js and
   React alone.
+
+## Releasing
+
+A release is a curated note plus a signed tag. `cd.yml` checks the tag, the
+versions and the note, builds the macOS binaries with GoReleaser on a Mac and
+publishes the GitHub release and `Formula/harness.rb` in
+[octolab/homebrew-tap](https://github.com/octolab/homebrew-tap), committed by
+the OctoLab Releaser App. A dispatch of `cd.yml` builds a snapshot and
+publishes nothing; `doctor.yml` checks weekly that the App can write to the
+tap. The App's `OCTOLAB_RELEASER_CLIENT_ID` and `OCTOLAB_RELEASER_KEY` are
+secrets of the lifeosm organization.
+
+- The agent brings the shells, the maintainer fires: the agent stages one
+  commit at a time and hands over `git contrib < <file>`; the maintainer
+  commits, tags and pushes.
+- Product changes first, release commit last: `chore(release): prepare
+  vX.Y.Z`. It sets `version` in `Cargo.toml` (`cargo update -p harness
+  --offline` follows in `Cargo.lock`), adds `docs/changelog/vX.Y.Z.md` and
+  brings the site, README and this file in line with the release.
+- Before the tag: `cargo test`, clippy, `tests/e2e.sh` with a key, and the
+  manual scenarios of the release issue in a real terminal.
+- A published release is frozen; a missed fix ships in the next patch.
+
+```sh
+node .github/scripts/release.mjs check vX.Y.Z
+git tag -s vX.Y.Z -F .agents/release/vX.Y.Z/annotation.txt && git tag -v vX.Y.Z && node .github/scripts/release.mjs check vX.Y.Z && git push --atomic origin main vX.Y.Z
+```
+
+The note, `docs/changelog/vX.Y.Z.md`, has a `title: vX.Y.Z — Slogan.` in its
+frontmatter and says only what users get; it becomes the GitHub release.
 
 ## Commits
 

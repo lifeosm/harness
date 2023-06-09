@@ -355,9 +355,9 @@ main { overflow-x: clip; }
 .holo-row { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px dashed rgba(140, 120, 255, 0.25); font: 400 15px/1.4 var(--font-mono); }
 .holo-row dt { color: var(--mute); }
 .holo-row dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
-.holo-status dd { color: var(--acid); }
-.holo-outcome dd { color: var(--claude); }
-.holo-cause dd { color: var(--magenta); }
+.holo-result dd { color: var(--claude); }
+.holo-why dd { color: var(--magenta); }
+.holo-title dd { color: var(--acid); }
 .holo-scale { display: grid; grid-template-columns: 70px repeat(3, minmax(0, 1fr)); gap: 8px; align-items: center; margin-top: 20px; font: 500 12px/1 var(--font-mono); }
 .holo-scale span { color: var(--mute); text-transform: uppercase; letter-spacing: 0.1em; }
 .holo-scale b { padding: 6px 8px; text-align: center; border-radius: 6px; border: 1px solid rgba(140, 120, 255, 0.3); color: var(--mute); font-weight: 500; }
@@ -383,6 +383,8 @@ main { overflow-x: clip; }
 .term-out.ok { color: var(--acid); }
 .term-out.warn { color: var(--claude); }
 .term-caret { display: inline-block; width: 9px; height: 1.1em; margin-left: 2px; vertical-align: -0.2em; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); animation: blink 1s steps(2, end) infinite; }
+.hero-install { margin: 18px 0 0; font: 500 14px/1.4 var(--font-mono); color: var(--mute); }
+.hero-install code { padding: 6px 10px; border: 1px solid rgba(140, 120, 255, 0.3); border-radius: 6px; color: var(--acid); user-select: all; }
 .fine { margin: 14px 4px 0; font: 400 13px/1.5 var(--font-mono); color: var(--mute); }
 
 /* ---------- principles ---------- */

@@ -1,13 +1,12 @@
 # 🪢 harness
 
 A thin harness for Claude Code and Codex that lets them improve on real
-practice: every session gets a verdict and a cause, and the lessons become
-better rules, skills and prompts.
+practice: every session gets your verdict and a note, and next, a cause and
+the lessons turned into better rules, skills and prompts.
 
-**Status: iteration 1, not released.** The CLI marks sessions with a human
-verdict and keeps each one as a note; causes, tuning and measuring come
-later. The plan and the reasoning behind it live on the site:
-<https://harness.octolab.org/>.
+**Status: v0.1.0.** The CLI marks sessions with a human verdict and keeps
+each one as a note; causes, tuning and measuring come later. The plan and
+the reasoning behind it live on the site: <https://harness.octolab.org/>.
 
 harness is part of [LifeOS](https://github.com/lifeosm), next to
 [AgentOS](https://github.com/lifeosm/agentos): an operating system where
@@ -16,22 +15,24 @@ with you; harness is how they get better at it.
 
 ## The idea in one loop
 
-1. **Work** — run Claude Code or Codex as usual; harness listens through
-   their own hooks.
-2. **Mark** — each session gets a status (`done`, `wip`, `abandoned`) and an
-   outcome (`success`, `partial`, `fail`); an unmarked session stays `wip`.
-3. **Trace** — a cause turns a mark into a lesson: a missing or ignored rule,
+1. **Work** — start Claude Code or Codex through `harness with`; harness
+   listens through their own hooks.
+2. **Mark** — when the agent exits, you give the session `success`,
+   `failure` or `wip`; an unmarked session stays `wip`.
+3. **Trace** (planned) — a cause turns a mark into a lesson: a missing or ignored rule,
    a weak prompt, a skill, a vague spec, the limit of the model.
-4. **Tune** — a weekly review proposes changes to `CLAUDE.md`, `AGENTS.md`,
+4. **Tune** (planned) — a weekly review proposes changes to `CLAUDE.md`, `AGENTS.md`,
    skills or prompts; you approve each one.
-5. **Measure** — the success rate shows whether a change helped.
+5. **Measure** (planned) — the success rate shows whether a change helped.
 
-Transcripts are only read, never rewritten. Everything stays on your machine.
+Transcripts are only read, never rewritten. Notes stay on your machine; only
+the dialogue of a session you marked goes to the OpenAI or Anthropic API for
+its summary.
 
-## Iteration 1
+## v0.1.0
 
 ```sh
-cargo install --path . --root ~/.local   # or: cargo build --release
+brew install octolab/tap/harness   # macOS; or: cargo install --path .
 harness init          # config, the Logbook, hooks in Claude Code and Codex
 harness key set openai
 harness with claude   # or: harness with codex [args]

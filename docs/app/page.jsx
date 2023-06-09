@@ -68,20 +68,21 @@ export default function Home() {
       <main id="main">
         <section id="top" className="hero" aria-labelledby="hero-title" data-idle>
           <div className="hero-copy">
-            <p className="status-chip"><span className="blink" />IN DESIGN · NOTHING TO INSTALL YET</p>
+            <p className="status-chip"><span className="blink" />v0.1.0 · MARK SESSIONS, KEEP NOTES</p>
             <h1 id="hero-title" className="hero-title">
               <span className="glitch" data-text="Agents that learn">Agents that learn</span>
               <span className="hero-accent">from your real work.</span>
             </h1>
             <p className="hero-lead">
               <b>harness</b> is a thin layer around <b className="c-claude">Claude Code</b> and <b className="c-codex">Codex</b>.
-              It gives every session a verdict and a cause, then turns the lessons into better rules, skills and prompts.
-              Practice in, improvement out.
+              It gives every session your verdict and keeps it as a note. Next, a cause for each verdict, and the lessons
+              turned into better rules, skills and prompts. Practice in, improvement out.
             </p>
             <div className="hero-cta">
               <a className="btn btn-primary" href="#loop"><span>See the loop</span></a>
               <a className="btn btn-ghost" href={repoUrl}><Github /><span>Follow on GitHub</span></a>
             </div>
+            <p className="hero-install"><code>brew install octolab/tap/harness</code></p>
             <dl className="hero-stats">
               <div><dt>agents</dt><dd>2</dd></div>
               <div><dt>hook events</dt><dd>3</dd></div>
@@ -116,7 +117,7 @@ export default function Home() {
           <div data-reveal><Loop /></div>
         </Section>
 
-        <Section id="record" eyebrow="ONE SESSION, ONE RECORD" title="A verdict you can query." lead="Two fields instead of one: whether the work is finished, and whether it worked. A cause says what to change, and a source says who decided.">
+        <Section id="record" eyebrow="ONE SESSION, ONE RECORD" title="A verdict you can query." lead="One verdict, given by you: success, failure or wip, with a line on why it failed. The note keeps what a later review needs: the threads, the rules, the commit.">
           <div className="record-grid">
             <div data-reveal>
             <article className="holo" data-tilt>
@@ -128,14 +129,13 @@ export default function Home() {
                 ))}
               </dl>
               <div className="holo-scale" aria-hidden="true">
-                <span>status</span><b className="on">done</b><b>wip</b><b>abandoned</b>
-                <span>outcome</span><b className="ok">success</b><b className="on">partial</b><b>fail</b>
+                <span>result</span><b className="ok">success</b><b className="on">failure</b><b>wip</b>
               </div>
             </article>
             </div>
             <div data-reveal style={{ '--d': '120ms' }}>
               <Terminal />
-              <p className="fine">A sketch of the planned command line on made-up sessions. The commands and their output will change.</p>
+              <p className="fine">The command line of v0.1.0 on made-up sessions.</p>
             </div>
           </div>
         </Section>
@@ -209,7 +209,7 @@ export default function Home() {
         <section className="final" aria-labelledby="final-title" data-idle>
           <div className="final-inner" data-reveal>
             <Title id="final-title">Built in the open.</Title>
-            <p>harness is being designed in public. Watch the repository to see the first phase land, or open an issue with the lesson your agents keep getting wrong.</p>
+            <p>harness is built in public. v0.1.0 marks sessions and keeps notes; watch the repository for causes and reviews, or open an issue with the lesson your agents keep getting wrong.</p>
             <div className="hero-cta">
               <a className="btn btn-primary" href={repoUrl}><Github /><span>Watch lifeosm/harness</span></a>
               <a className="btn btn-ghost" href={`${repoUrl}/issues/new`}><span>Share a lesson</span></a>
