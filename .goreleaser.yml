@@ -1,0 +1,56 @@
+version: 2
+
+project_name: harness
+
+builds:
+  - id: harness
+    builder: rust
+    binary: harness
+    # harness lives on macOS: the keychain, and the agents' hooks there
+    targets:
+      - aarch64-apple-darwin
+      - x86_64-apple-darwin
+    # the runner is a Mac with both targets added by rustup in cd.yml: plain
+    # cargo builds them, no zig
+    command: build
+    flags:
+      - --release
+      - --locked
+
+archives:
+  - id: harness
+    ids: [harness]
+    files:
+      - LICENSE
+    formats: [tar.gz]
+    name_template: "{{.ProjectName}}_{{.Version}}_{{.Os}}-{{.Arch}}"
+
+brews:
+  - name: harness
+    ids: [harness]
+    skip_upload: auto
+    commit_author:
+      use_github_app_token: true
+    description: Mark Claude Code and Codex sessions with a verdict and keep them as notes.
+    license: MIT
+    directory: Formula
+    homepage: https://harness.octolab.org/
+    repository:
+      owner: octolab
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    install: |
+      bin.install "harness"
+      prefix.install_metafiles
+    caveats: |
+      Create the config and the Logbook, and install the hooks:
+        harness init
+      Then trust the three "LifeOS Harness" hooks in Codex with /hooks.
+    test: |
+      system "#{bin}/harness", "--version"
+
+checksum: { name_template: checksums.txt }
+
+release:
+  name_template: '{{ envOrDefault "RELEASE_TITLE" .Tag }}'
+  prerelease: auto

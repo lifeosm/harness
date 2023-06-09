@@ -1,4 +1,12 @@
 {
+  "x-release": {
+    "tag_pattern": "^v\\d+\\.\\d+\\.\\d+$",
+    "notes": "docs/changelog/{tag}.md",
+    "tap": "octolab/homebrew-tap",
+    "versions": [
+      "Cargo.toml"
+    ]
+  },
   "pages": {
     "cname": "harness.octolab.org",
     "https_enforced": true,

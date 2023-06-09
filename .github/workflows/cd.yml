@@ -1,0 +1,109 @@
+name: Continuous delivery
+
+on:
+  # a dispatch builds a snapshot and publishes nothing: try the pipeline
+  # before the first tag
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: The reason for dispatching it manually.
+        type: string
+        default: manual healthcheck
+        required: true
+
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Releasing
+    # the binaries are for macOS: build them on a Mac with plain cargo
+    runs-on: macos-26
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+
+      # seconds-level safety net before any build: the tag, the versions and
+      # the note agree
+      - name: Check the release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node .github/scripts/release.mjs check "${GITHUB_REF_NAME}"
+      # a release comes only from a tag GitHub verifies; checked before
+      # anything is published, a bad tag can still be replaced
+      - name: Check the tag signature
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/release.mjs signature "${GITHUB_REF_NAME}"
+      - name: Check release secrets
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: preflight
+        env:
+          OCTOLAB_RELEASER_CLIENT_ID: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          OCTOLAB_RELEASER_KEY: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+        run: node .github/scripts/release.mjs preflight
+      - name: Mint the tap token
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: tap
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+          owner: ${{ steps.preflight.outputs.tap-owner }}
+          repositories: ${{ steps.preflight.outputs.tap-name }}
+          permission-contents: write
+      - name: Render the release note
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          notes="${RUNNER_TEMP}/release-notes.md"
+          title="$(node .github/scripts/release.mjs render "${GITHUB_REF_NAME}" --out "${notes}")"
+          echo "RELEASE_TITLE=${title}" >> "${GITHUB_ENV}"
+          echo "RELEASE_NOTES=--release-notes ${notes}" >> "${GITHUB_ENV}"
+
+      # GoReleaser adds the two targets through rustup itself
+      - name: Set up the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - name: Run the checks and tests
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          node --test .github/scripts/
+      - name: Publish the release
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_TOKEN: ${{ steps.tap.outputs.token }}
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          args: ${{ startsWith(github.ref, 'refs/tags/v') && format('release --clean {0}', env.RELEASE_NOTES) || 'release --snapshot --clean --skip=publish' }}
+      - name: Check the built binary
+        run: |
+          bin="$(find dist -type f -name harness -path '*aarch64*' | head -1)"
+          "${bin}" --version
+
+  notify:
+    name: Notifying
+    needs: [ release ]
+    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() }}
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Send notification
+        uses: ./.github/actions/notify
+        with:
+          emoji: 🚀
+          channel: ${{ secrets.SLACK_WEBHOOK }}
+          success: ${{ ! contains(needs.*.result, 'failure') }}
