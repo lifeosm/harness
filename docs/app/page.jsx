@@ -68,7 +68,7 @@ export default function Home() {
       <main id="main">
         <section id="top" className="hero" aria-labelledby="hero-title" data-idle>
           <div className="hero-copy">
-            <p className="status-chip"><span className="blink" />v0.1.0 · MARK SESSIONS, KEEP NOTES</p>
+            <p className="status-chip"><span className="blink" />v0.1.1 · MARK SESSIONS, KEEP NOTES</p>
             <h1 id="hero-title" className="hero-title">
               <span className="glitch" data-text="Agents that learn">Agents that learn</span>
               <span className="hero-accent">from your real work.</span>

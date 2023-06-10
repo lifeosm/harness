@@ -4,7 +4,7 @@ A thin harness for Claude Code and Codex that lets them improve on real
 practice: every session gets your verdict and a note, and next, a cause and
 the lessons turned into better rules, skills and prompts.
 
-**Status: v0.1.0.** The CLI marks sessions with a human verdict and keeps
+**Status: v0.1.1.** The CLI marks sessions with a human verdict and keeps
 each one as a note; causes, tuning and measuring come later. The plan and
 the reasoning behind it live on the site: <https://harness.octolab.org/>.
 
