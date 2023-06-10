@@ -1,0 +1,48 @@
+---
+code: HRNS-13
+id: I_kwDOV_KtYs8AAAABjfau3Q
+databaseId: 6676721373
+number: 13
+url: https://github.com/lifeosm/harness/issues/13
+title: "note: take the title from the session's name before the model's"
+issueType: Feature
+labels: []
+assignees:
+  - kamilsk
+milestone: null
+parent: null
+issueFields: {}
+state: OPEN
+stateReason: null
+duplicateOf: null
+createdAt: 2026-11-29T08:41:33Z
+updatedAt: 2026-11-29T08:41:34Z
+lastEditedAt: null
+closedAt: null
+---
+
+# note: take the title from the session's name before the model's
+
+## Motivation
+
+A session the human named with `/rename` got a different title from the summary model ("Solver Vault Migration" instead of "перенос Sandbox и Solver"): harness does not read the session's name. The agreed order is: a title the human typed in the note, then the session's own name, then the model's.
+
+## PoC
+
+```bash
+$ harness mark s 52a9bd98
+$ grep '^title:' "1. Stream/claude-52a9bd98-b54a-4d25-a1d6-6677410a1cbd.md"
+title: перенос Sandbox и Solver
+```
+
+## Acceptance criteria
+
+- [ ] Claude Code: the latest `custom-title` record of the transcript is the session's name; the record format is checked against the Claude Code documentation, and a missing or unknown format falls back silently.
+- [ ] Codex: the latest entry for the thread in `$CODEX_HOME/session_index.jsonl` (`id`, `thread_name`, `updated_at`; checked in openai/codex `rust-v0.172.0`) is the session's name; harness reads it without SQLite. Codex can name a thread itself, so the name is recorded as the saved session name, not as the human's.
+- [ ] The note keeps where its title came from; a title or H1 the human changed is never overwritten; a later `/rename` replaces only a title harness set.
+- [ ] The summary model's title is used only when there is neither.
+- [ ] Fixtures cover repeated renames, no rename, and a Codex index without the thread.
+
+## Out of scope
+
+Renaming the session in the agent from harness; editing the title in the card.
