@@ -192,8 +192,22 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The path of harness that survives an upgrade: the `harness` on `PATH` that
+/// is this binary (Homebrew's `/opt/homebrew/bin/harness`, not the versioned
+/// Cellar file it links to), else this binary itself.
+pub fn stable_exe(exe: &Path, path: Option<&std::ffi::OsStr>) -> PathBuf {
+    let real = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
+    for dir in path.map(std::env::split_paths).into_iter().flatten() {
+        let candidate = dir.join("harness");
+        if candidate.is_absolute() && candidate.canonicalize().is_ok_and(|c| c == real) {
+            return candidate;
+        }
+    }
+    real
+}
+
 fn hook_command(agent: &str) -> Result<String> {
-    let exe = std::env::current_exe()?.canonicalize()?;
+    let exe = stable_exe(&std::env::current_exe()?, std::env::var_os("PATH").as_deref());
     let s = exe.display().to_string();
     if s.contains(' ') {
         bail!("the path of harness has a space: {s}");
@@ -344,6 +358,21 @@ mod tests {
             Value::Object(h.clone()),
             json!({"Stop": [{"hooks": [{"type": "command", "command": "/x/plannotator"}]}]})
         );
+    }
+
+    #[test]
+    fn hooks_point_to_the_link_on_path_not_to_the_versioned_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let cellar = dir.path().join("Cellar/harness/0.1.0/bin");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&cellar).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let real = cellar.join("harness");
+        std::fs::write(&real, "").unwrap();
+        std::os::unix::fs::symlink(&real, bin.join("harness")).unwrap();
+        let path = std::env::join_paths([dir.path().join("none"), bin.clone()]).unwrap();
+        assert_eq!(stable_exe(&real, Some(&path)), bin.join("harness"));
+        assert_eq!(stable_exe(&real, None), real.canonicalize().unwrap());
     }
 
     #[test]
