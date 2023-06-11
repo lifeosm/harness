@@ -28,8 +28,12 @@ pub struct Summary {
     pub provider: String,
     /// Empty: `gpt-6-luna` for OpenAI, `claude-opus-5-5` for Anthropic.
     pub model: String,
-    /// Reasoning effort for OpenAI. Anthropic gets no thinking.
+    /// Reasoning effort for OpenAI. Anthropic gets no thinking parameter;
+    /// its model may still think, which shows in `usage.reasoning`.
     pub effort: String,
+    /// Seconds to wait before each attempt; not in the config file.
+    #[serde(skip)]
+    pub retry_delays: Vec<u64>,
 }
 
 impl Default for Config {
@@ -49,6 +53,7 @@ impl Default for Summary {
             provider: "openai".into(),
             model: String::new(),
             effort: "max".into(),
+            retry_delays: vec![0, 10, 60],
         }
     }
 }
@@ -163,6 +168,7 @@ mod tests {
         assert!(!cfg.track_all);
         assert_eq!(cfg.summary.model(), "gpt-6-luna");
         assert_eq!(cfg.summary.effort, "max");
+        assert_eq!(cfg.summary.retry_delays, [0, 10, 60]);
     }
 
     #[test]

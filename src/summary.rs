@@ -8,16 +8,19 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::config::{Config, Summary};
-use crate::keys;
+use crate::config::Config;
 use crate::note::SCHEMA;
 use crate::paths;
+use crate::provider::{self, Transient};
 use crate::state;
 use crate::store;
 use crate::template::Template;
 use crate::transcript;
 
-pub const PROMPT_VERSION: &str = "summary@1";
+/// The shape of the answer the model is asked for: `schema()`.
+pub const CONTRACT: &str = "session-summary@1";
+/// How the dialogue is taken from the transcript and cut to the limit.
+pub const EXTRACTOR: &str = "dialogue@1";
 const LIMIT: usize = 300_000;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -112,123 +115,6 @@ fn parse_sections(v: &Value) -> Result<Sections> {
     Ok(s)
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(900)))
-        .build()
-        .into()
-}
-
-/// An error worth another attempt: the network, a rate limit, a server fault.
-#[derive(Debug)]
-struct Transient(String);
-
-impl std::fmt::Display for Transient {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Transient {}
-
-fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value> {
-    let mut req = agent().post(url).content_type("application/json");
-    for (k, v) in headers {
-        req = req.header(*k, v);
-    }
-    let mut resp = match req.send(body.to_string()) {
-        Ok(r) => r,
-        Err(e) => return Err(Transient(format!("request to {url}: {e}")).into()),
-    };
-    let status = resp.status().as_u16();
-    let text = resp.body_mut().read_to_string().unwrap_or_default();
-    if status == 429 || status >= 500 {
-        return Err(Transient(format!("{url}: HTTP {status}: {}", short(&text))).into());
-    }
-    if status >= 400 {
-        bail!("{url}: HTTP {status}: {}", short(&text));
-    }
-    serde_json::from_str(&text).with_context(|| format!("{url}: not JSON"))
-}
-
-fn short(s: &str) -> String {
-    s.chars().take(300).collect()
-}
-
-fn openai(cfg: &Summary, prompt: &str, text: &str) -> Result<Sections> {
-    let key = keys::get("openai")?;
-    let base = std::env::var("HARNESS_OPENAI_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into());
-    let body = json!({
-        "model": cfg.model(),
-        "store": false,
-        "reasoning": {"effort": cfg.effort},
-        "instructions": prompt,
-        "input": text,
-        "text": {"format": {"type": "json_schema", "name": "session_summary", "strict": true, "schema": schema()}},
-    });
-    let v = post(
-        &format!("{base}/responses"),
-        &[("Authorization", format!("Bearer {key}"))],
-        &body,
-    )?;
-    if v["status"].as_str().is_some_and(|s| s != "completed") {
-        bail!("OpenAI response is {}: {}", v["status"], v["incomplete_details"]);
-    }
-    let out = v["output"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|o| o["type"] == "message")
-        .flat_map(|o| o["content"].as_array().cloned().unwrap_or_default())
-        .find_map(|c| {
-            (c["type"] == "output_text")
-                .then(|| c["text"].as_str().map(String::from))
-                .flatten()
-        })
-        .ok_or_else(|| anyhow!("OpenAI response has no text"))?;
-    parse_sections(&serde_json::from_str(&out).context("OpenAI text is not JSON")?)
-}
-
-fn anthropic(cfg: &Summary, prompt: &str, text: &str) -> Result<Sections> {
-    let key = keys::get("anthropic")?;
-    let base = std::env::var("HARNESS_ANTHROPIC_BASE_URL").unwrap_or_else(|_| "https://api.anthropic.com/v1".into());
-    let body = json!({
-        "model": cfg.model(),
-        "max_tokens": 8192,
-        "system": prompt,
-        "messages": [{"role": "user", "content": text}],
-        "output_config": {"format": {"type": "json_schema", "schema": schema()}},
-    });
-    let v = post(
-        &format!("{base}/messages"),
-        &[("x-api-key", key), ("anthropic-version", "2023-06-01".into())],
-        &body,
-    )?;
-    if v["stop_reason"] == "max_tokens" {
-        bail!("Anthropic summary was cut at max_tokens");
-    }
-    let out = v["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find_map(|c| {
-            (c["type"] == "text")
-                .then(|| c["text"].as_str().map(String::from))
-                .flatten()
-        })
-        .ok_or_else(|| anyhow!("Anthropic response has no text"))?;
-    parse_sections(&serde_json::from_str(&out).context("Anthropic text is not JSON")?)
-}
-
-fn call(cfg: &Summary, prompt: &str, text: &str) -> Result<Sections> {
-    match cfg.provider.as_str() {
-        "openai" => openai(cfg, prompt, text),
-        "anthropic" => anthropic(cfg, prompt, text),
-        p => bail!("unknown summary provider {p}"),
-    }
-}
-
 /// Starts `harness summarize --pending` detached from the terminal.
 pub fn spawn_background(keys: &[String]) {
     let Ok(exe) = std::env::current_exe() else { return };
@@ -272,6 +158,63 @@ pub fn pending(cfg: &Config) -> Vec<String> {
         .collect()
 }
 
+/// What the model was given, in bytes: the `input` of the note.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Input {
+    pub text: String,
+    pub turns: usize,
+    pub dialogue_bytes: usize,
+    pub limit_bytes: usize,
+    pub cut: bool,
+}
+
+impl Input {
+    pub fn record(&self) -> Value {
+        json!({
+            "extractor": EXTRACTOR,
+            "turns": self.turns,
+            "dialogue_bytes": self.dialogue_bytes,
+            "sent_bytes": self.text.len(),
+            "limit_bytes": self.limit_bytes,
+            "cut": self.cut,
+        })
+    }
+}
+
+/// The verdict, then the dialogue, cut to the limit.
+pub fn input(turns: &[(String, String)], result: &str, why: Option<&str>, limit: usize) -> Input {
+    let dialogue = transcript::as_text(turns, usize::MAX);
+    let mut text = format!("Verdict of the human: {result}.");
+    if let Some(why) = why {
+        text.push_str(&format!(" Why: {why}"));
+    }
+    text.push_str("\n\nTranscript:\n\n");
+    let sent = transcript::as_text(turns, limit);
+    let cut = sent.len() < dialogue.len();
+    text.push_str(&sent);
+    Input {
+        text,
+        turns: turns.len(),
+        dialogue_bytes: dialogue.len(),
+        limit_bytes: limit,
+        cut,
+    }
+}
+
+/// What a summary depends on: the request without the key. Equal
+/// fingerprints mean the same request, so the summary is up to date.
+pub fn fingerprint(
+    text: &str,
+    prompt: &str,
+    headings: &[String; 4],
+    provider: &str,
+    model: &str,
+    effort: &Value,
+) -> String {
+    let v = json!([text, prompt, headings, provider, model, effort]);
+    sha(&v.to_string())
+}
+
 /// Summarizes one session. `force` redoes a finished summary.
 pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
     let Some(_busy) = state::try_lock(&format!("summary-{key}")) else {
@@ -291,20 +234,42 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
         .and_then(|t| std::fs::metadata(t).ok())
         .map(|m| m.len());
     let prev = &data["summary"];
-    if !force && prev["status"] == "done" && prev["source_bytes"].as_u64() == size {
-        return Ok("up to date".into());
-    }
     let s = cfg.summary.clone();
     let tpl = Template::load(&cfg.memory_dir());
     let prompt = instructions(&tpl.headings);
-    let meta = json!({
+    let effort = if s.provider == "openai" {
+        json!(s.effort)
+    } else {
+        Value::Null
+    };
+    let mut summary = json!({
         "provider": s.provider,
         "model": s.model(),
-        "effort": if s.provider == "openai" { json!(s.effort) } else { Value::Null },
-        "prompt": PROMPT_VERSION,
-        "template": tpl.name(),
+        "effort": effort,
+        "prompt": {"source": "built-in", "sha256": sha(&prompt), "contract": CONTRACT},
+        "headings": tpl.headings,
     });
 
+    let turns = match transcript.as_ref() {
+        Some(t) if t.exists() => transcript::dialogue(&agent, t),
+        _ => vec![],
+    };
+    let input = input(&turns, &result, data["why"].as_str(), LIMIT);
+    let fp = fingerprint(&input.text, &prompt, &tpl.headings, &s.provider, &s.model(), &effort);
+    if !force && prev["status"] == "done" {
+        let same = match prev["fingerprint"].as_str() {
+            Some(old) => old == fp,
+            None => false,
+        };
+        if same {
+            return Ok("up to date".into());
+        }
+    }
+
+    let mut attempts = 0u64;
+    let mut duration_ms = 0u64;
+    let mut usage = Value::Null;
+    let mut server_ms = None;
     let outcome = (|| -> Result<Sections> {
         let t = transcript
             .as_ref()
@@ -312,22 +277,27 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
         if !t.exists() {
             bail!("transcript {} is gone", paths::abbrev(t));
         }
-        let turns = transcript::dialogue(&agent, t);
         if turns.is_empty() {
             bail!("the transcript has no dialogue");
         }
-        let mut text = format!("Verdict of the human: {result}.");
-        if let Some(why) = data["why"].as_str() {
-            text.push_str(&format!(" Why: {why}"));
-        }
-        text.push_str("\n\nTranscript:\n\n");
-        text.push_str(&transcript::as_text(&turns, LIMIT));
-        let delays = [0u64, 10, 60];
+        let delays = &s.retry_delays;
         let mut last = None;
         for (i, d) in delays.iter().enumerate() {
             std::thread::sleep(Duration::from_secs(*d));
-            match call(&s, &prompt, &text) {
-                Ok(v) => return Ok(v),
+            attempts += 1;
+            let (reply, ms) =
+                provider::timed(|| provider::call(&s, &prompt, &input.text, &schema(), Duration::from_secs(900)));
+            duration_ms += ms;
+            match reply {
+                Ok(r) => {
+                    usage = r.usage;
+                    server_ms = r.server_ms;
+                    if let Some(why) = r.refusal {
+                        bail!(why);
+                    }
+                    let text = r.text.unwrap_or_default();
+                    return parse_sections(&serde_json::from_str(&text).context("the answer is not JSON")?);
+                }
                 Err(e) if e.downcast_ref::<Transient>().is_some() && i + 1 < delays.len() => last = Some(e),
                 Err(e) => return Err(e),
             }
@@ -338,19 +308,33 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
     let _g = state::global_lock()?;
     let mut n = store::read(&path)?;
     let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
-    let mut summary = meta;
+    let prev = data["summary"].clone();
+    let prev_sections = prev["sections"].as_str().map(String::from);
+    if !turns.is_empty() {
+        summary["input"] = input.record();
+    }
+    if !usage.is_null() {
+        summary["usage"] = usage;
+    }
+    if attempts > 0 {
+        summary["duration_ms"] = json!(duration_ms);
+        summary["attempts"] = json!(attempts);
+    }
+    if let Some(ms) = server_ms {
+        summary["server_ms"] = json!(ms);
+    }
     summary["at"] = json!(state::now());
     let message = match outcome {
         Ok(sec) => {
             let body = render(&sec, &tpl.headings);
             let current = n.sections();
-            let ours = prev["sha256"].as_str().is_some_and(|h| h == sha(&current));
+            let ours = prev_sections.as_deref().is_some_and(|h| h == sha(&current));
             let message = if current.is_empty() || ours || force {
                 n.set_sections(&body);
-                summary["sha256"] = json!(sha(&n.sections()));
+                summary["sections"] = json!(sha(&n.sections()));
                 "done".to_string()
             } else {
-                summary["sha256"] = prev["sha256"].clone();
+                summary["sections"] = json!(prev_sections);
                 "done; sections were edited by hand and kept".to_string()
             };
             if n.get("title").is_none() && !sec.title.is_empty() {
@@ -360,14 +344,15 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
                 }
             }
             summary["status"] = json!("done");
-            summary["source_bytes"] = json!(size);
+            summary["fingerprint"] = json!(fp);
+            summary["transcript_bytes"] = json!(size);
             message
         }
         Err(e) => {
             summary["status"] = json!("failed");
-            summary["error"] = json!(short(&format!("{e:#}")));
-            if prev["status"] == "done" {
-                summary["sha256"] = prev["sha256"].clone();
+            summary["error"] = json!(provider::short(&format!("{e:#}")));
+            if let Some(h) = prev_sections {
+                summary["sections"] = json!(h);
             }
             format!("failed: {e:#}")
         }
@@ -409,5 +394,80 @@ mod tests {
         let v = schema();
         assert_eq!(v["required"].as_array().unwrap().len(), 5);
         assert!(parse_sections(&json!({"title": "", "about": ""})).is_err());
+    }
+
+    fn sections_json() -> Value {
+        json!({"title": "Fake subject", "about": "A test.", "decisions": ["One."], "agreements": [], "open_questions": []})
+    }
+
+    #[test]
+    fn a_summary_records_what_it_saw_used_and_cost() {
+        use crate::testkit::{self, Canned};
+        let _env = testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = testkit::config(dir.path());
+        let key = testkit::note(
+            &cfg,
+            dir.path(),
+            "11111111-2222-3333-4444-555555555555",
+            &[
+                &testkit::turn("user", "Fix the bug"),
+                &testkit::turn("assistant", "Fixed it."),
+            ],
+        );
+        store::mark(&cfg, &key, "success", None).unwrap();
+        let (base, seen) = testkit::serve(vec![
+            Canned::status(503),
+            Canned::ok(
+                &testkit::openai_answer(&sections_json()),
+                &[("openai-processing-ms", "42")],
+            ),
+        ]);
+        testkit::base_url("openai", &base);
+        let mut s = cfg.clone();
+        s.summary.retry_delays = vec![0, 0, 0];
+        assert_eq!(summarize(&s, &key, false).unwrap(), "done");
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        let n = store::read(&store::note_path(&cfg, &key)).unwrap();
+        let d = n.data().unwrap();
+        let sum = &d["summary"];
+        assert_eq!(d["schema"], SCHEMA);
+        assert_eq!(sum["status"], "done");
+        assert_eq!(sum["attempts"], 2);
+        assert_eq!(sum["server_ms"], 42);
+        assert!(sum["duration_ms"].as_u64().is_some());
+        assert_eq!(sum["usage"]["input"], 1200);
+        assert_eq!(sum["usage"]["cached"], 200);
+        assert_eq!(sum["usage"]["reasoning"], 120);
+        assert_eq!(sum["input"]["turns"], 2);
+        assert_eq!(sum["input"]["cut"], false);
+        assert_eq!(sum["prompt"]["contract"], CONTRACT);
+        assert_eq!(sum["headings"][0], "About");
+        assert!(sum["sections"].as_str().unwrap().starts_with("sha256:"));
+        assert!(sum.get("sha256").is_none() && sum.get("source_bytes").is_none());
+        assert_eq!(n.get("title").as_deref(), Some("Fake subject"));
+        // The same request again: up to date, no call.
+        assert_eq!(summarize(&s, &key, false).unwrap(), "up to date");
+        // A new reason changes the request.
+        store::mark(&cfg, &key, "failure", Some("tests not run")).unwrap();
+        let (base, seen) = testkit::serve(vec![Canned::ok(
+            &json!({"status": "completed", "output": [],
+            "usage": {"input_tokens": 5, "output_tokens": 1}}),
+            &[],
+        )]);
+        testkit::base_url("openai", &base);
+        let m = summarize(&s, &key, false).unwrap();
+        assert!(m.starts_with("failed"), "{m}");
+        assert!(seen.lock().unwrap()[0].contains("tests not run"));
+        let d = store::read(&store::note_path(&cfg, &key)).unwrap().data().unwrap();
+        assert_eq!(d["summary"]["status"], "failed");
+        assert_eq!(
+            d["summary"]["usage"]["input"], 5,
+            "a failed answer still records its usage"
+        );
+        assert_eq!(
+            d["summary"]["sections"], sum["sections"],
+            "the hash of the sections survives a failure"
+        );
     }
 }

@@ -9,10 +9,13 @@ mod keys;
 mod launcher;
 mod note;
 mod paths;
+mod provider;
 mod state;
 mod store;
 mod summary;
 mod template;
+#[cfg(test)]
+mod testkit;
 mod transcript;
 
 use std::io::{IsTerminal, Read};

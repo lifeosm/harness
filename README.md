@@ -61,6 +61,41 @@ The settings live in `~/.config/harness/config.toml`; `track_all = true`
 turns harness on for sessions started without `harness with`. `HARNESS=off`
 in the environment turns every hook off.
 
+## The data block
+
+Everything harness knows about a session, beyond the five frontmatter
+fields, is one `json` block at the end of the note, with the schema
+`harness/session@1`. v0.2 changed the contract of this block under the same
+schema version, on purpose: harness has one reader so far, and the notes of
+v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
+
+| Field | What |
+| --- | --- |
+| `agent`, `cli`, `model` | The agent, its version and the last model, from the transcript |
+| `cwd`, `head`, `rules` | Where the session ran, the commit, and the rule files the agent could load, as `sha256:` hashes |
+| `threads` | Subagents and nested sessions |
+| `transcript` | The transcript, read and never rewritten |
+| `started_at`, `marked_at`, `marked_by`, `why` | When the session started and was marked, by whom, and the reason of a failure |
+| `summary` | How the summary was made, below; `null` before the first one |
+
+`summary`:
+
+| Field | What |
+| --- | --- |
+| `provider`, `model`, `effort` | Who wrote it; `effort` is OpenAI's and `null` for Anthropic |
+| `prompt` | `source` of the instructions, their `sha256`, and the `contract` of the answer, `session-summary@1` |
+| `headings` | The four headings of the template, which set the language |
+| `input` | What the model was given: `extractor`, `turns`, `dialogue_bytes`, `sent_bytes`, `limit_bytes` and whether it was `cut` |
+| `usage` | Tokens: `input` (cached ones included), `cached`, `cache_write`, `output` (reasoning included), `reasoning`, and the provider's `raw` object; a counter the provider did not return is absent |
+| `duration_ms`, `attempts` | The time harness waited for the provider, over all attempts, and their number |
+| `server_ms` | The provider's own processing time of the last attempt, from its response header; OpenAI and Anthropic do not say their headers measure the same span, so compare it within one provider |
+| `at`, `status`, `error` | When it ended, `done` or `failed`, and why it failed |
+| `sections` | The `sha256` of the sections harness wrote: sections that differ were edited by hand and are kept |
+| `fingerprint` | The `sha256` of the request: the dialogue sent, the verdict, the prompt, the headings, the provider, the model and the effort; an equal one means the summary is up to date |
+| `transcript_bytes` | The size of the transcript when it was summarized | The mapping of each provider's counters and
+headers, and the date it was checked, is in
+[docs/specs/20261129-provider-usage.md](docs/specs/20261129-provider-usage.md).
+
 ## Repository
 
 | Path | What |

@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:20Z
-updatedAt: 2026-11-29T09:19:09Z
-lastEditedAt: 2026-11-29T09:19:09Z
+updatedAt: 2026-11-29T11:53:55Z
+lastEditedAt: 2026-11-29T11:53:55Z
 closedAt: null
 ---
 
@@ -44,8 +44,8 @@ The JSON block of a note says which model wrote the summary but not what it cost
 
 ## Acceptance criteria
 
-- [ ] The schema becomes `harness/session@2`; notes of `@1` are read as before and upgraded only when harness writes them for another reason; no bulk migration.
-- [ ] `sha256` becomes `sections`, `source_bytes` becomes `transcript_bytes`, `template` is replaced by `headings`; a hand edit is still detected after the upgrade.
+- [ ] The schema stays `harness/session@1`: the contract changes under the same version, on purpose, as harness has one reader so far; the notes of v0.1 are adapted once, by hand, and harness carries no code to convert them. (Amended on 2026-11-29: the plan was `@2` with an upgrade on write.)
+- [ ] `sha256` becomes `sections`, `source_bytes` becomes `transcript_bytes`, `template` is replaced by `headings`; a hand edit is still detected in an adapted note.
 - [ ] Investigation, before code: the open questions Q-1 to Q-3 of [the provider usage spec](../../docs/specs/20261129-provider-usage.md) are closed against both APIs' documentation and real responses, and the spec gets a dated row for every change of the mapping.
 - [ ] `usage` holds `input`, `cached`, `cache_write`, `output`, `reasoning` and the provider's `raw` object, mapped as the spec says; a counter the provider did not return stays absent, not zero.
 - [ ] Time has the same shape for both providers: `duration_ms` and `attempts` measured by harness, `server_ms` from the provider's header as the spec says; `marked_at` and `at` stay.

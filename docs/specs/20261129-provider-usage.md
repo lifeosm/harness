@@ -57,7 +57,7 @@ A summary is written by OpenAI or Anthropic, and each reports tokens and time in
 
 ### Invariants and constraints
 
-- **INV-1.** `cached <= input`, `reasoning <= output`, `server_ms <= duration_ms` when all are present.
+- **INV-1.** `cached + cache_write <= input`, `reasoning <= output`, `server_ms <= duration_ms` when all are present.
 - **CON-1.** The facts below were checked on 2026-11-29 with `anthropic-version: 2023-06-01` (Messages, `claude-opus-5-5`) and `openai-version: 2020-10-01` (Responses, `gpt-6-luna`), by documentation and by one real request each.
 
 ## Solution model and contracts
@@ -72,6 +72,13 @@ The mapping, as of 2026-11-29:
 | `output` | every output token | `usage.output_tokens` (includes reasoning) | `usage.output_tokens` |
 | `reasoning` | the part of `output` spent on reasoning | `output_tokens_details.reasoning_tokens` | `output_tokens_details.thinking_tokens` |
 | `server_ms` | the provider's processing time | header `openai-processing-ms` | header `server-timing: x-originResponse;dur=<ms>` |
+
+Mapping history: a change of the mapping adds a row here; the table above is the current state.
+
+| Date | Change | Evidence |
+|---|---|---|
+| 2026-11-29 | First mapping | One request to each API, documentation |
+| 2026-11-29 | Confirmed, no change: OpenAI `input_tokens` includes `cache_write_tokens`, disjoint from `cached_tokens` (Q-1); Anthropic `output_tokens` includes thinking (Q-2); the two timing headers are provider-specific (Q-3) | The investigation of [[HRNS-10]], below |
 
 Observed on 2026-11-29 (tiny requests): OpenAI `openai-processing-ms: 1843` against 3.53 s on the client, body `created_at`/`completed_at` in whole seconds; Anthropic `server-timing … dur=1688` against 2.22 s on the client, no time in the body.
 
@@ -116,9 +123,9 @@ When a provider changes its shape, the fixtures of the real responses in the tes
 
 | ID | Statement | If it goes wrong or stays open | How to check or close, and by when |
 | -- | --------- | ------------------------------ | ---------------------------------- |
-| Q-1 | Does OpenAI `input_tokens` include `cache_write_tokens`? | `input` may count them twice or miss them | Investigation of [[HRNS-10]], before code: documentation and a request that writes to the cache |
-| Q-2 | Does Anthropic `output_tokens` include `thinking_tokens`? | `reasoning <= output` may not hold | Same investigation: a request with thinking on |
-| Q-3 | Do `openai-processing-ms` and `x-originResponse` measure the same span? | `server_ms` compares well within a provider, less across | Same investigation: documentation; otherwise state it in the README |
+| Q-1 | Does OpenAI `input_tokens` include `cache_write_tokens`? | `input` may count them twice or miss them | **Closed 2026-11-29: yes.** The prompt caching guide: "1,000 input tokens are ordinary input: `12000 - 4000 - 7000`", so `input_tokens` holds the cached and the written tokens, disjoint. A real request: `input_tokens` 4516 with `cache_write_tokens` 4513 and `cached_tokens` 0 |
+| Q-2 | Does Anthropic `output_tokens` include `thinking_tokens`? | `reasoning <= output` may not hold | **Closed 2026-11-29: yes.** The Messages reference: "`output_tokens` remains the inclusive, authoritative total used for billing", `thinking_tokens` "Always ≤ `output_tokens`" and approximate. Real requests: 46 output with 42 thinking, and 141 with 138; the first had no `thinking` parameter, so a model may think without one |
+| Q-3 | Do `openai-processing-ms` and `x-originResponse` measure the same span? | `server_ms` compares well within a provider, less across | **Closed 2026-11-29: not known, so treated as different.** OpenAI documents only "Time taken processing your API request"; Anthropic documents neither `server-timing` nor `x-originResponse`. `server_ms` is compared within one provider; README says so |
 
 ## Consequences
 
@@ -133,3 +140,7 @@ Discussed on 2026-11-29 by claude-opus-5.5, fable-5.2-medium and gpt-6-astra-hig
 - Real requests to both APIs on 2026-11-29 — the fields and headers in the mapping.
 - [OpenAI API reference, Responses](https://developers.openai.com/api/reference) via Context7 — checked 2026-11-29; `created_at`, `completed_at`, `usage` details.
 - [Anthropic prompt caching, tracking cache performance](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#tracking-cache-performance) — cited by gpt-6-astra-high on 2026-11-29; the total input formula.
+- [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) and [the Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create) — checked 2026-11-29; `cache_write_tokens` and the ordinary input formula (Q-1).
+- [Anthropic Messages reference](https://platform.claude.com/docs/en/api/messages) — checked 2026-11-29; `output_tokens_details.thinking_tokens` (Q-2).
+- [OpenAI API overview, debugging requests](https://developers.openai.com/api/reference/overview) and [Anthropic API overview, response headers](https://platform.claude.com/docs/en/api/overview) — checked 2026-11-29; the timing headers (Q-3).
+- Real requests of 2026-11-29 in the investigation: a 4.5k-token instruction to `gpt-6-luna` that wrote to the cache, and three to `claude-haiku-5-5`: a cache write, a cache read with thinking, and adaptive thinking.

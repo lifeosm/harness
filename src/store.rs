@@ -37,6 +37,7 @@ pub fn read(path: &Path) -> Result<Note> {
     Ok(Note::parse(&text))
 }
 
+/// Writes a note as it is: harness does not convert notes of v0.1.
 pub fn write(path: &Path, n: &Note) -> Result<()> {
     paths::write_atomic(path, &n.render()).with_context(|| format!("write {}", path.display()))
 }

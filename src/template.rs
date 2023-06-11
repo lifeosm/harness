@@ -48,14 +48,6 @@ impl Template {
             .unwrap_or_else(|| Template::parse(BUILTIN).expect("built-in template"))
     }
 
-    /// The template the footnote names: `Session v1` in `[[Session v1]]`.
-    pub fn name(&self) -> Option<String> {
-        let f = self.footnote.as_deref()?;
-        let a = f.find("[[")? + 2;
-        let b = f[a..].find("]]")? + a;
-        Some(f[a..b].split('|').next().unwrap_or("").to_string())
-    }
-
     pub fn parse(text: &str) -> Option<Template> {
         let mut heads = text
             .lines()
@@ -81,7 +73,6 @@ mod tests {
         assert_eq!(t.headings[0], "About");
         assert_eq!(t.headings[3], "Open questions");
         assert_eq!(t.footnote.as_deref(), Some("[^template]: [[Session v1]]"));
-        assert_eq!(t.name().as_deref(), Some("Session v1"));
     }
 
     #[test]
