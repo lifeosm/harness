@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T07:37:03Z
-updatedAt: 2026-11-29T07:37:04Z
-lastEditedAt: null
+updatedAt: 2026-11-29T08:59:39Z
+lastEditedAt: 2026-11-29T08:59:39Z
 closedAt: null
 ---
 
@@ -40,6 +40,7 @@ $ harness archive restore 3f2c9a1e   # back into ~/.claude/projects/<slug of tod
 ## Acceptance criteria
 
 - [ ] `harness archive` copies every Claude Code transcript with its session folder and `file-history`, and every Codex rollout, into the archive; the original files are only read.
+- [ ] Codex keeps the names of its sessions apart from the rollouts, in the append-only `$CODEX_HOME/session_index.jsonl` (checked in openai/codex `rust-v0.172.0`); the archive copies it by the same rule as a rollout, so a restored session keeps its name.
 - [ ] A copy is made when a session is new or has grown; a grown file replaces its copy only if the copy is its exact prefix, otherwise both versions are kept and named in the report.
 - [ ] The archive keeps the mtime and the permissions of the originals and is never pruned by harness.
 - [ ] A run with nothing new writes nothing; a run that fails halfway leaves no partial file in the archive and the next run finishes the job.

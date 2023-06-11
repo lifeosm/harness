@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:11Z
-updatedAt: 2026-11-29T08:59:42Z
-lastEditedAt: 2026-11-29T08:59:42Z
+updatedAt: 2026-11-29T09:13:28Z
+lastEditedAt: 2026-11-29T09:13:28Z
 closedAt: null
 ---
 
@@ -32,7 +32,7 @@ After the agent exits, harness asks for the verdict as a line of text: `Result s
 ```text
 +-- h / harness ---------------------------------------------+
 |                                                            |
-|  перенос Sandbox и Solver                                  |
+|  Sandbox and Solver move                                   |
 |  ● claude 52a9bd98   @Development://harness   54 min       |
 |                                                            |
 |  Your result                                               |

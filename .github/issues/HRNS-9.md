@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:15Z
-updatedAt: 2026-11-29T08:41:16Z
-lastEditedAt: null
+updatedAt: 2026-11-29T09:13:30Z
+lastEditedAt: 2026-11-29T09:13:30Z
 closedAt: null
 ---
 
@@ -30,14 +30,14 @@ Today the launcher starts the summary detached and returns at once; the title an
 ## PoC
 
 ```text
- ◢ harness · ✔ success · перенос Sandbox и Solver
+ ◢ harness · ✔ success · Sandbox and Solver move
  ┃ ✔ read 8.4 MB · ✔ 137 turns, 181 KB, not cut
  ┃ ⠹ gpt-6-luna · effort max · 0:42 (usually about 1:10)
  ┗ esc continue in the background
 ```
 
 ```text
- ◢ harness · ✔ success · перенос Sandbox и Solver
+ ◢ harness · ✔ success · Sandbox and Solver move
  ┗ summary written in 1:15 · 61k in, 2.1k out
 ```
 

@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:59:02Z
-updatedAt: 2026-11-29T08:59:03Z
-lastEditedAt: null
+updatedAt: 2026-11-29T09:19:12Z
+lastEditedAt: 2026-11-29T09:19:12Z
 closedAt: null
 ---
 
@@ -37,7 +37,7 @@ headless: verdict left wip; the note waits for a human or a rule
 
 ## Acceptance criteria
 
-- [ ] A design note in `.github/specs/` answers, for ssh, cloud and headless sessions: where the transcript is read, where the note is written, who gives the verdict and when (later by a human, a rule such as the exit code, or a judge model, always marked as not human), and what the card and the summary do without a TTY.
+- [ ] A design note in `docs/specs/` answers, for ssh, cloud and headless sessions: where the transcript is read, where the note is written, who gives the verdict and when (later by a human, a rule such as the exit code, or a judge model, always marked as not human), and what the card and the summary do without a TTY.
 - [ ] It lists what in v0.2.0 is local-only (keychain, terminal queries, paths in the hooks) and what each case would need, with facts about Claude Code and Codex checked against their documentation.
 - [ ] It proposes follow-up issues, or says why a case should stay out.
 

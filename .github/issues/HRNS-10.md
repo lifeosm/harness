@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:20Z
-updatedAt: 2026-11-29T08:59:32Z
-lastEditedAt: 2026-11-29T08:59:32Z
+updatedAt: 2026-11-29T09:19:09Z
+lastEditedAt: 2026-11-29T09:19:09Z
 closedAt: null
 ---
 
@@ -46,18 +46,9 @@ The JSON block of a note says which model wrote the summary but not what it cost
 
 - [ ] The schema becomes `harness/session@2`; notes of `@1` are read as before and upgraded only when harness writes them for another reason; no bulk migration.
 - [ ] `sha256` becomes `sections`, `source_bytes` becomes `transcript_bytes`, `template` is replaced by `headings`; a hand edit is still detected after the upgrade.
-- [ ] `usage` holds the same counters for both providers, plus the provider's raw object; a counter the provider did not return stays absent, not zero:
-
-  | Counter | OpenAI Responses | Anthropic Messages |
-  |---|---|---|
-  | `input`, all input tokens | `input_tokens` | `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` |
-  | `cached`, read from the cache | `input_tokens_details.cached_tokens` | `cache_read_input_tokens` |
-  | `cache_write` | `input_tokens_details.cache_write_tokens` | `cache_creation_input_tokens` |
-  | `output`, all output tokens | `output_tokens` | `output_tokens` |
-  | `reasoning`, part of `output` | `output_tokens_details.reasoning_tokens` | `output_tokens_details.thinking_tokens` |
-
-  The mapping is checked against both APIs' documentation and a real response of each before release.
-- [ ] Time has the same shape for both: `duration_ms` and `attempts` measured by harness around the request; `server_ms` from the `openai-processing-ms` header or from `dur` of Anthropic's `server-timing: x-originResponse`, absent if the header is; the network and queue share is `duration_ms - server_ms`. OpenAI's `created_at` and `completed_at` are not stored: they are whole seconds and the header is finer. `marked_at` and `at` stay.
+- [ ] Investigation, before code: the open questions Q-1 to Q-3 of [the provider usage spec](../../docs/specs/20261129-provider-usage.md) are closed against both APIs' documentation and real responses, and the spec gets a dated row for every change of the mapping.
+- [ ] `usage` holds `input`, `cached`, `cache_write`, `output`, `reasoning` and the provider's `raw` object, mapped as the spec says; a counter the provider did not return stays absent, not zero.
+- [ ] Time has the same shape for both providers: `duration_ms` and `attempts` measured by harness, `server_ms` from the provider's header as the spec says; `marked_at` and `at` stay.
 - [ ] `input` records what was sent, in bytes, and whether it was cut (the cut itself is HRNS-11).
 - [ ] "Up to date" compares a fingerprint of what the request depends on (selected dialogue, verdict and reason, prompt, headings, provider, model, effort), not the transcript size.
 - [ ] README describes every field of `@2`.

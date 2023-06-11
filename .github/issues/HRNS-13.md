@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:33Z
-updatedAt: 2026-11-29T08:41:34Z
-lastEditedAt: null
+updatedAt: 2026-11-29T09:13:21Z
+lastEditedAt: 2026-11-29T09:13:21Z
 closedAt: null
 ---
 
@@ -25,19 +25,20 @@ closedAt: null
 
 ## Motivation
 
-A session the human named with `/rename` got a different title from the summary model ("Solver Vault Migration" instead of "перенос Sandbox и Solver"): harness does not read the session's name. The agreed order is: a title the human typed in the note, then the session's own name, then the model's.
+A session the human named with `/rename` got a different title from the summary model ("Solver Vault Migration" instead of the name the human gave it): harness does not read the session's name. The agreed order is: a title the human typed in the note, then the session's own name, then the model's.
 
 ## PoC
 
 ```bash
 $ harness mark s 52a9bd98
 $ grep '^title:' "1. Stream/claude-52a9bd98-b54a-4d25-a1d6-6677410a1cbd.md"
-title: перенос Sandbox и Solver
+title: Sandbox and Solver move
 ```
 
 ## Acceptance criteria
 
-- [ ] Claude Code: the latest `custom-title` record of the transcript is the session's name; the record format is checked against the Claude Code documentation, and a missing or unknown format falls back silently.
+- [ ] Investigation, before code: the `custom-title` record of Claude Code and the Codex name index are checked against their documentation and source, with the versions and the date written in the issue; the documentation calls the Claude transcript format internal, so the reader is built to fail quietly.
+- [ ] Claude Code: the latest `custom-title` record of the transcript is the session's name; a missing or unknown format falls back silently.
 - [ ] Codex: the latest entry for the thread in `$CODEX_HOME/session_index.jsonl` (`id`, `thread_name`, `updated_at`; checked in openai/codex `rust-v0.172.0`) is the session's name; harness reads it without SQLite. Codex can name a thread itself, so the name is recorded as the saved session name, not as the human's.
 - [ ] The note keeps where its title came from; a title or H1 the human changed is never overwritten; a later `/rename` replaces only a title harness set.
 - [ ] The summary model's title is used only when there is neither.

@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:37Z
-updatedAt: 2026-11-29T08:59:35Z
-lastEditedAt: 2026-11-29T08:59:35Z
+updatedAt: 2026-11-29T09:13:23Z
+lastEditedAt: 2026-11-29T09:13:23Z
 closedAt: null
 ---
 
@@ -43,7 +43,7 @@ $ harness mark s "harness with claude --resume 52a9bd98-b54a-4d25-a1d6-6677410a1
 
 - [ ] New notes hold `harness with <agent>` and the agent's own resume arguments with the full id and no mode flags; the value is a valid shell command that a script can run and extend; old notes keep `claude-<uuid>` until harness writes them for another reason.
 - [ ] Lookups keep using the file name; `harness mark` and `harness summarize` also accept the pasted value.
-- [ ] Whether a Claude session resumes from another directory is checked against its documentation and written in README; the receipt of the card prints the `cd` when it is needed.
+- [ ] Investigation, before code: whether a Claude or Codex session resumes from another directory is checked against their documentation and by hand, with the versions and the date; README says it, and the receipt of the card prints the `cd` when it is needed.
 - [ ] A session resumed this way lands in the same note and is asked about again with its current result as the default.
 
 ## Out of scope
