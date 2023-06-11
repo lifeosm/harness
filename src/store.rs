@@ -23,6 +23,62 @@ pub fn split_key(key: &str) -> (&str, &str) {
     key.split_once('-').unwrap_or((key, ""))
 }
 
+/// The way back to a session, as a shell command: through harness, with the
+/// agent's own resume arguments and no mode flags.
+pub fn resume_command(key: &str) -> String {
+    match split_key(key) {
+        ("codex", id) => format!("harness with codex resume {id}"),
+        (agent, id) => format!("harness with {agent} --resume {id}"),
+    }
+}
+
+/// The resume command to print for a session: with a `cd` first when the
+/// session ran elsewhere, since Claude Code resumes in the current directory.
+pub fn resume_line(n: &Note, key: &str, here: &Path) -> String {
+    let cmd = resume_command(key);
+    let Some(cwd) = n.data().and_then(|d| d["cwd"].as_str().map(String::from)) else {
+        return cmd;
+    };
+    let there = paths::expand(&cwd);
+    let same = |a: &Path, b: &Path| a == b || std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
+    if same(&there, here) {
+        cmd
+    } else {
+        format!("cd {} && {cmd}", shell_word(&cwd))
+    }
+}
+
+/// A path as one shell word; `~/` stays unquoted so the shell expands it.
+fn shell_word(p: &str) -> String {
+    let safe = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+@:,".contains(c));
+    let (head, rest) = match p.strip_prefix("~/") {
+        Some(r) => ("~/", r),
+        None => ("", p),
+    };
+    if safe(rest) {
+        format!("{head}{rest}")
+    } else {
+        format!("{head}'{}'", rest.replace('\'', "'\\''"))
+    }
+}
+
+/// The key in a pasted resume command: `harness with claude --resume <id>`,
+/// `claude -r <id>`, `codex resume <id>`.
+pub fn key_of_command(s: &str) -> Option<String> {
+    let words: Vec<&str> = s.split_whitespace().collect();
+    let at = words.iter().position(|w| matches!(*w, "claude" | "codex"))?;
+    let agent = words[at];
+    let rest = &words[at + 1..];
+    let id = if agent == "codex" {
+        let i = rest.iter().position(|w| *w == "resume")?;
+        rest[i + 1..].iter().find(|w| !w.starts_with('-'))?
+    } else {
+        let i = rest.iter().position(|w| matches!(*w, "--resume" | "-r"))?;
+        rest.get(i + 1).filter(|w| !w.starts_with('-'))?
+    };
+    Some(key(agent, id))
+}
+
 pub fn placeholder_title(key: &str) -> String {
     let (agent, id) = split_key(key);
     format!("{agent} {}", id.get(..8).unwrap_or(id))
@@ -75,7 +131,7 @@ pub fn create(cfg: &Config, s: &Session) -> Result<bool> {
             ("uid", Some(&uid)),
             ("title", None),
             ("project", Some(&s.project)),
-            ("session", Some(&s.key)),
+            ("session", Some(&resume_command(&s.key))),
             ("result", Some("wip")),
         ],
         &placeholder_title(&s.key),
@@ -192,9 +248,18 @@ pub fn list(cfg: &Config) -> Vec<(String, Note)> {
     out
 }
 
-/// Finds a session by its key, its id, a unique prefix of either, or a path.
+/// Finds a session by its key, its id, a unique prefix of either, a path,
+/// or the resume command of its `session` field.
 pub fn find(cfg: &Config, query: &str) -> Result<String> {
     let q = query.trim();
+    if q.contains(char::is_whitespace) {
+        if let Some(k) = key_of_command(q)
+            && note_path(cfg, &k).exists()
+        {
+            return Ok(k);
+        }
+        bail!("no session matches {q}");
+    }
     if q.ends_with(".md") {
         let p = paths::expand(q);
         let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -225,5 +290,64 @@ mod tests {
     fn keys() {
         assert_eq!(split_key("codex-01a2-ff"), ("codex", "01a2-ff"));
         assert_eq!(placeholder_title("claude-8a7cdce1-1ed8"), "claude 8a7cdce1");
+    }
+
+    #[test]
+    fn the_resume_command_round_trips() {
+        let c = "claude-52a9bd98-b54a-4d25-a1d6-6677410a1cbd";
+        let x = "codex-01a21d7e-562f-7cb3-b217-5783ed110166";
+        assert_eq!(
+            resume_command(c),
+            "harness with claude --resume 52a9bd98-b54a-4d25-a1d6-6677410a1cbd"
+        );
+        assert_eq!(
+            resume_command(x),
+            "harness with codex resume 01a21d7e-562f-7cb3-b217-5783ed110166"
+        );
+        for k in [c, x] {
+            assert_eq!(key_of_command(&resume_command(k)).as_deref(), Some(k));
+        }
+        let extended = format!("cd ~/x && {} --dangerously-skip-permissions", resume_command(c));
+        assert_eq!(key_of_command(&extended).as_deref(), Some(c));
+        assert_eq!(
+            key_of_command("codex --yolo resume 01a21d7e-562f-7cb3-b217-5783ed110166").as_deref(),
+            Some(x)
+        );
+        assert_eq!(key_of_command("claude -p hello"), None);
+        assert_eq!(key_of_command("harness with claude --resume"), None);
+    }
+
+    #[test]
+    fn the_receipt_adds_cd_only_when_the_session_ran_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("here");
+        std::fs::create_dir_all(&here).unwrap();
+        let key = "claude-52a9bd98";
+        let n = |cwd: &str| Note::new(&[("uid", Some("u"))], "t", &json!({"schema": SCHEMA, "cwd": cwd}), None);
+        let at_home = n(&here.display().to_string());
+        assert_eq!(
+            resume_line(&at_home, key, &here),
+            "harness with claude --resume 52a9bd98"
+        );
+        assert_eq!(
+            resume_line(&n("~/Development/My Repo"), key, &here),
+            "cd ~/'Development/My Repo' && harness with claude --resume 52a9bd98"
+        );
+        assert_eq!(
+            resume_line(&n("~/Development/public/x"), key, &here),
+            "cd ~/Development/public/x && harness with claude --resume 52a9bd98"
+        );
+    }
+
+    #[test]
+    fn find_takes_the_resume_command() {
+        let _env = crate::testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = crate::testkit::config(dir.path());
+        let key = crate::testkit::note(&cfg, dir.path(), "52a9bd98-b54a-4d25-a1d6-6677410a1cbd", &[]);
+        let path = note_path(&cfg, &key);
+        let n = read(&path).unwrap();
+        assert_eq!(n.get("session").unwrap(), resume_command(&key));
+        assert_eq!(find(&cfg, &resume_command(&key)).unwrap(), key);
     }
 }

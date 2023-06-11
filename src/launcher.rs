@@ -77,10 +77,11 @@ pub fn run(agent: &str, args: &[String]) -> Result<i32> {
         }
         match ask_result(&cfg, key) {
             Ok(Some((result, why))) => {
-                if !store::mark_if_changed(&cfg, key, &result, why.as_deref())? {
-                    continue;
+                let changed = store::mark_if_changed(&cfg, key, &result, why.as_deref())?;
+                if let Ok(n) = store::read(&store::note_path(&cfg, key)) {
+                    eprintln!("{}", store::resume_line(&n, key, &cwd));
                 }
-                if result != "wip" {
+                if changed && result != "wip" {
                     marked.push(key.clone());
                 }
             }

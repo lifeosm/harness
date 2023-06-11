@@ -96,6 +96,30 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 headers, and the date it was checked, is in
 [docs/specs/20261129-provider-usage.md](docs/specs/20261129-provider-usage.md).
 
+## Back to a session
+
+The `session` field of a note is the way back, a command to paste into a
+terminal:
+
+```sh
+harness with claude --resume 52a9bd98-b54a-4d25-a1d6-6677410a1cbd
+harness with codex resume 01a21d7e-562f-7cb3-b217-5783ed110166
+```
+
+It goes through harness, so the resumed session lands in the same note and
+is asked about again, with its current result as the default. It holds no
+mode flags: add `--dangerously-skip-permissions`, `--yolo` or any other
+flag of the agent yourself. `harness mark` and `harness summarize` also take
+the pasted command instead of an id.
+
+Both agents find the session by its id from any directory, but they
+differ in where they then work (checked on 2026-11-29 with Claude Code
+2.1.332 and codex-cli 0.172.0): Claude Code works in the directory you are
+in; `codex resume` asks which directory to use when the two differ, unless
+`tui.resume_cwd` is set, and `codex exec resume` returns to the session's
+own. So run it from the project, or with the `cd` that harness prints after
+the verdict when the session ran elsewhere.
+
 ## Repository
 
 | Path | What |
