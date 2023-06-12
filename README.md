@@ -160,6 +160,39 @@ attempt and the reason of a retry, and the result with its time and tokens.
 - The usual time appears after three summaries with the same model and
   effort.
 
+## The prompt
+
+The instructions of the summary live in the Logbook, next to the templates,
+so you can change them without a new harness, and per model:
+
+1. `4. Resources/Assets/System/Prompts/Session summary.<model>.md`, such as
+   `Session summary.gpt-6-luna.md`;
+2. `Session summary.<provider>.md`, `openai` or `anthropic`;
+3. `Session summary.md`;
+4. the built-in text.
+
+The first file that exists is used, as OpenAI's `instructions` or
+Anthropic's `system`. It holds instructions only, with one placeholder,
+`{{headings}}`, which becomes the four headings of the template; its
+frontmatter is ignored. The shape of the answer is not in the file: the
+JSON schema stays in harness as the contract `session-summary@1`, and an
+answer that does not match it fails the summary and leaves the note as it
+was.
+
+A file that is not UTF-8, is empty, is larger than 32 KB or has another
+placeholder makes no request: the summary fails with the file and the
+reason. harness never falls back to the built-in text silently.
+
+```sh
+harness prompt show    # the source, its sha256 and the text that would be sent
+harness prompt init    # writes the built-in text to Session summary.md, never over a file
+harness prompt check   # checks every prompt file of the Logbook
+```
+
+The note records the prompt's `source` and the `sha256` of the text after
+the placeholder is filled; each prompt used is kept once under its hash in
+`~/.local/state/harness/prompts/`, so a summary can be traced to its words.
+
 ## Back to a session
 
 The `session` field of a note is the way back, a command to paste into a

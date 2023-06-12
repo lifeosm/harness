@@ -12,6 +12,7 @@ use crate::config::Config;
 use crate::note::SCHEMA;
 use crate::paths;
 use crate::progress::{Phase, Progress};
+use crate::prompt;
 use crate::provider::{self, Transient};
 use crate::state;
 use crate::store;
@@ -49,31 +50,6 @@ fn schema() -> Value {
     })
 }
 
-/// The instructions for the model. The headings set the language.
-pub fn instructions(headings: &[String; 4]) -> String {
-    let names = headings.iter().map(|h| format!("“{h}”")).collect::<Vec<_>>().join(", ");
-    format!(
-        "You summarize one working session between a human and a coding agent \
-         (Claude Code or Codex) for the human's personal knowledge base. \
-         The note shows the fields under the headings {names}: write every field \
-         in the language of these headings. Use only facts from the transcript; \
-         do not guess.\n\
-         - title: a very short, dense name of the subject, 2 to 5 words, no verbs, \
-         for example “go.octolab.org hub”, not “fixing the issues with the \
-         go.octolab.org site”.\n\
-         - about: one to three sentences: what the session was about and where it ended.\n\
-         - decisions: decisions taken in the session, each with its reason in a few words. \
-         Empty if none.\n\
-         - agreements: agreements between the human and the agent on how to work: \
-         conventions, constraints, who does what. Empty if none.\n\
-         - open_questions: questions left open and steps that still need a decision. \
-         Empty if none.\n\
-         Each list item is one sentence. No preamble, no markdown inside the fields. \
-         The verdict of the human comes before the transcript: use it to find open \
-         questions, but do not restate it."
-    )
-}
-
 pub fn render(s: &Sections, h: &[String; 4]) -> String {
     let mut out = Vec::new();
     if !s.about.trim().is_empty() {
@@ -97,20 +73,43 @@ pub fn render(s: &Sections, h: &[String; 4]) -> String {
     out.join("\n\n")
 }
 
+/// The answer as the contract defines it: every field, of its type, and
+/// nothing else. Anything else fails the summary; nothing is made up.
 fn parse_sections(v: &Value) -> Result<Sections> {
-    let list = |k: &str| -> Vec<String> {
-        v[k].as_array()
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-            .unwrap_or_default()
+    let bad = |why: String| anyhow!("the answer does not match {CONTRACT}: {why}");
+    let obj = v.as_object().ok_or_else(|| bad("not an object".into()))?;
+    for k in obj.keys() {
+        if !["title", "about", "decisions", "agreements", "open_questions"].contains(&k.as_str()) {
+            return Err(bad(format!("unknown field {k}")));
+        }
+    }
+    let text = |k: &str| -> Result<String> {
+        obj.get(k)
+            .and_then(Value::as_str)
+            .map(String::from)
+            .ok_or_else(|| bad(format!("{k} is not a string")))
+    };
+    let list = |k: &str| -> Result<Vec<String>> {
+        let a = obj
+            .get(k)
+            .and_then(Value::as_array)
+            .ok_or_else(|| bad(format!("{k} is not a list")))?;
+        a.iter()
+            .map(|x| {
+                x.as_str()
+                    .map(String::from)
+                    .ok_or_else(|| bad(format!("{k} has an item that is not a string")))
+            })
+            .collect()
     };
     let s = Sections {
-        title: v["title"].as_str().unwrap_or("").trim().to_string(),
-        about: v["about"].as_str().unwrap_or("").to_string(),
-        decisions: list("decisions"),
-        agreements: list("agreements"),
-        open_questions: list("open_questions"),
+        title: text("title")?.trim().to_string(),
+        about: text("about")?,
+        decisions: list("decisions")?,
+        agreements: list("agreements")?,
+        open_questions: list("open_questions")?,
     };
-    if s.title.is_empty() && s.about.is_empty() {
+    if s.title.is_empty() && s.about.trim().is_empty() {
         bail!("the model returned an empty summary");
     }
     Ok(s)
@@ -285,17 +284,21 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
     let prev = &data["summary"];
     let s = cfg.summary.clone();
     let tpl = Template::load(&cfg.memory_dir());
-    let prompt = instructions(&tpl.headings);
+    let prompt = prompt::load(&cfg.memory_dir(), &s.provider, &s.model(), &tpl.headings);
     let effort = if s.provider == "openai" {
         json!(s.effort)
     } else {
         Value::Null
     };
+    let prompt_meta = match &prompt {
+        Ok(p) => json!({"source": p.source, "sha256": p.sha256(), "contract": CONTRACT}),
+        Err(_) => json!({"contract": CONTRACT}),
+    };
     let mut summary = json!({
         "provider": s.provider,
         "model": s.model(),
         "effort": effort,
-        "prompt": {"source": "built-in", "sha256": sha(&prompt), "contract": CONTRACT},
+        "prompt": prompt_meta,
         "headings": tpl.headings,
     });
     progress.model = s.model();
@@ -312,8 +315,16 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
     progress.sent_bytes = Some(input.sent_bytes);
     progress.cut = Some(input.cut);
     *progress = std::mem::take(progress).with(Phase::Extracted);
-    let fp = fingerprint(&input.text, &prompt, &tpl.headings, &s.provider, &s.model(), &effort);
-    if !force {
+    let prompt_text = prompt.as_ref().map(|p| p.text.clone()).unwrap_or_default();
+    let fp = fingerprint(
+        &input.text,
+        &prompt_text,
+        &tpl.headings,
+        &s.provider,
+        &s.model(),
+        &effort,
+    );
+    if !force && prompt.is_ok() {
         let same = match prev["fingerprint"].as_str() {
             Some(old) => old == fp && matches!(prev["status"].as_str(), Some("done" | "pending")),
             None => false,
@@ -338,6 +349,7 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
     let mut usage = Value::Null;
     let mut server_ms = None;
     let outcome = (|| -> Result<Sections> {
+        let prompt = prompt.as_ref().map_err(|e| anyhow!("{e:#}"))?;
         let t = transcript
             .as_ref()
             .ok_or_else(|| anyhow!("the session has no transcript"))?;
@@ -361,7 +373,8 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
             progress.retry = last.as_ref().map(|e| provider::short(&format!("{e:#}")));
             *progress = std::mem::take(progress).with(Phase::Waiting);
             let left = deadline.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
-            let (reply, ms) = provider::timed(|| provider::call(&s, &prompt, &input.text, &schema(), left));
+            prompt::keep(prompt);
+            let (reply, ms) = provider::timed(|| provider::call(&s, &prompt.text, &input.text, &schema(), left));
             duration_ms += ms;
             match reply {
                 Ok(r) => {
@@ -479,6 +492,56 @@ mod tests {
         let v = schema();
         assert_eq!(v["required"].as_array().unwrap().len(), 5);
         assert!(parse_sections(&json!({"title": "", "about": ""})).is_err());
+        let ok = sections_json();
+        assert!(parse_sections(&ok).is_ok());
+        for broken in [
+            json!({"title": "t", "about": "a", "decisions": [], "agreements": []}),
+            json!({"title": "t", "about": "a", "decisions": [1], "agreements": [], "open_questions": []}),
+            json!({"title": "t", "about": "a", "decisions": [], "agreements": [], "open_questions": [], "extra": 1}),
+            json!(["not", "an", "object"]),
+        ] {
+            let e = parse_sections(&broken).unwrap_err().to_string();
+            assert!(e.contains(CONTRACT), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_broken_prompt_makes_no_request() {
+        use crate::testkit::{self, Canned};
+        let _env = testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = testkit::config(dir.path());
+        let key = testkit::note(
+            &cfg,
+            dir.path(),
+            "bbbb0000-1111-2222-3333-444444444444",
+            &[&testkit::turn("user", "Hi"), &testkit::turn("assistant", "Hello")],
+        );
+        store::mark(&cfg, &key, "success", None).unwrap();
+        let d = cfg.memory_dir().join(prompt::DIR);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("Session summary.md"), "Write in {{language}}.").unwrap();
+        let (base, seen) = testkit::serve(vec![Canned::ok(&testkit::openai_answer(&sections_json()), &[])]);
+        testkit::base_url("openai", &base);
+        let m = summarize(&cfg, &key, false).unwrap();
+        assert!(m.contains("Session summary.md") && m.contains("{{language}}"), "{m}");
+        assert!(seen.lock().unwrap().is_empty(), "no request with a broken prompt");
+        let n = store::read(&store::note_path(&cfg, &key)).unwrap();
+        assert!(n.notice().unwrap().contains("Session summary.md"));
+        std::fs::write(
+            d.join("Session summary.md"),
+            "---\nuid: p\n---\nShort. Headings: {{headings}}.",
+        )
+        .unwrap();
+        assert_eq!(summarize(&cfg, &key, false).unwrap(), "done");
+        let sent: Value = serde_json::from_str(&seen.lock().unwrap()[0]).unwrap();
+        assert_eq!(
+            sent["instructions"],
+            "Short. Headings: “About”, “Decisions”, “Agreements”, “Open questions”."
+        );
+        let p = &store::read(&store::note_path(&cfg, &key)).unwrap().data().unwrap()["summary"]["prompt"];
+        assert_eq!(p["source"], format!("{}/Session summary.md", prompt::DIR));
+        assert!(p["sha256"].as_str().unwrap().starts_with("sha256:"));
     }
 
     fn sections_json() -> Value {

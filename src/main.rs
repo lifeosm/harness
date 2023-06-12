@@ -11,6 +11,7 @@ mod launcher;
 mod note;
 mod paths;
 mod progress;
+mod prompt;
 mod provider;
 mod state;
 mod store;
@@ -87,6 +88,13 @@ enum Cmd {
         /// Redo a finished summary, even over sections edited by hand.
         #[arg(long)]
         force: bool,
+    },
+    /// Show, write or check the instructions of the summary in the Logbook.
+    Prompt {
+        /// show: the text that would be sent; init: write the built-in one,
+        /// never over a file; check: every prompt file of the Logbook.
+        #[arg(value_parser = ["show", "init", "check"])]
+        action: String,
     },
     /// Entry point of the hooks; reads the event on stdin.
     #[command(hide = true)]
@@ -175,6 +183,7 @@ fn run(cmd: Cmd) -> Result<i32> {
             }
             return Ok(failed as i32);
         }
+        Cmd::Prompt { action } => return prompt_cmd(&Config::load()?, &action),
         Cmd::Hook { .. } => unreachable!(),
         Cmd::Hooks { action } => match action.as_str() {
             "install" => init::install()?,
@@ -241,6 +250,65 @@ fn wip(cfg: &Config) {
         let short = format!("{agent}-{}", id.get(..8).unwrap_or(id));
         println!("{started}  {asked} {short:<15}  {project:<32}  {title}");
     }
+}
+
+fn prompt_cmd(cfg: &Config, action: &str) -> Result<i32> {
+    let memory = cfg.memory_dir();
+    let s = &cfg.summary;
+    let headings = template::Template::load(&memory).headings;
+    match action {
+        "show" => {
+            let p = prompt::load(&memory, &s.provider, &s.model(), &headings)?;
+            println!("source    {}", p.source);
+            println!("sha256    {}", p.sha256());
+            println!("contract  {}", summary::CONTRACT);
+            println!("for       {} {}\n", s.provider, s.model());
+            println!("{}", p.text);
+        }
+        "init" => {
+            let path = memory.join(prompt::DIR).join("Session summary.md");
+            if path.exists() {
+                println!("prompt   {} (kept)", paths::abbrev(&path));
+            } else {
+                paths::write_atomic(&path, prompt::BUILTIN)?;
+                println!("prompt   {} (written)", paths::abbrev(&path));
+            }
+        }
+        _ => {
+            let mut failed = false;
+            let dir = memory.join(prompt::DIR);
+            let mut files: Vec<_> = std::fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    n.starts_with("Session summary") && n.ends_with(".md")
+                })
+                .collect();
+            files.sort();
+            for f in &files {
+                let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                match prompt::read_file(f).and_then(|t| prompt::fill(&t, &headings)) {
+                    Ok(_) => println!("ok       {name}"),
+                    Err(e) => {
+                        failed = true;
+                        println!("error    {name}: {e:#}");
+                    }
+                }
+            }
+            match prompt::load(&memory, &s.provider, &s.model(), &headings) {
+                Ok(p) => println!("used     {} for {} {}", p.source, s.provider, s.model()),
+                Err(e) => {
+                    failed = true;
+                    println!("error    {e:#}");
+                }
+            }
+            return Ok(failed as i32);
+        }
+    }
+    Ok(0)
 }
 
 fn read_secret(provider: &str) -> Result<String> {
