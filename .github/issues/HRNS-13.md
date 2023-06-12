@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:33Z
-updatedAt: 2026-11-29T09:13:21Z
-lastEditedAt: 2026-11-29T09:13:21Z
+updatedAt: 2026-11-29T11:15:28Z
+lastEditedAt: 2026-11-29T11:15:28Z
 closedAt: null
 ---
 
@@ -43,6 +43,13 @@ title: Sandbox and Solver move
 - [ ] The note keeps where its title came from; a title or H1 the human changed is never overwritten; a later `/rename` replaces only a title harness set.
 - [ ] The summary model's title is used only when there is neither.
 - [ ] Fixtures cover repeated renames, no rename, and a Codex index without the thread.
+
+## Investigation
+
+Checked on 2026-11-29 with Claude Code 2.1.332 and codex-cli 0.172.0 (openai/codex `rust-v0.172.0`, commit 3d86e43).
+
+- Claude Code documents `/rename` ("Rename the current session and show the name on the prompt bar") and, in the Agent SDK reference, that renaming works "by appending a custom-title entry", the most recent winning, exposed as `customTitle`. The JSONL shape of the entry is not documented, and the sessions page says the entry format "is internal to Claude Code and changes between versions". Real transcripts hold `{"type":"custom-title","customTitle":…,"sessionId":…}`, repeated; the latest is the current name. The reader skips anything else quietly.
+- Codex appends `{id, thread_name, updated_at}` to `$CODEX_HOME/session_index.jsonl` on `/rename` (`codex-rs/rollout/src/session_index.rs`: "Name updates are append-only; the most recent entry wins"), through the app-server's `thread/name/set`, and also for the TUI's automatic title when the user has not named the thread. The rollout is not rewritten, and the same name goes to the SQLite state database, which harness does not read.
 
 ## Out of scope
 

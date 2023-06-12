@@ -187,6 +187,55 @@ pub fn refresh_facts(n: &mut Note) {
     }
 }
 
+/// Where a title harness set came from, `session` or `summary`, and its
+/// value; a title that differs from it is the human's.
+fn harness_title(data: &Value) -> Option<(String, String)> {
+    let t = &data["title"];
+    Some((t["from"].as_str()?.to_string(), t["value"].as_str()?.to_string()))
+}
+
+/// Sets the title from the session's own name, or else from the summary's,
+/// and records where it came from. A title the human typed, in the
+/// frontmatter or as the H1, is never replaced. Returns whether it changed.
+pub fn apply_title(n: &mut Note, data: &mut Value, key: &str, session: Option<&str>, model: Option<&str>) -> bool {
+    let current = n.get("title");
+    let ours = harness_title(data);
+    let h1 = n.h1();
+    let placeholder = placeholder_title(key);
+    let human = match (&current, &ours) {
+        (Some(c), Some((_, v))) => c != v,
+        (Some(_), None) => true,
+        (None, _) => h1
+            .as_deref()
+            .is_some_and(|h| h != placeholder && ours.as_ref().is_none_or(|(_, v)| h != v)),
+    };
+    if human {
+        return false;
+    }
+    let (from, value) = match (session, model) {
+        (Some(s), _) => ("session", s),
+        (None, Some(m)) if ours.as_ref().is_none_or(|(f, _)| f == "summary") => ("summary", m),
+        _ => return false,
+    };
+    if current.as_deref() == Some(value) && ours.as_ref().is_some_and(|(f, _)| f == from) {
+        return false;
+    }
+    let old = ours.map(|(_, v)| v);
+    n.set("title", Some(value));
+    if h1.as_deref() == Some(placeholder.as_str()) || h1.is_some() && h1 == old {
+        n.set_h1(value);
+    }
+    data["title"] = json!({"from": from, "value": value});
+    true
+}
+
+/// The session's own name, as its agent saved it.
+pub fn session_name(data: &Value, key: &str) -> Option<String> {
+    let agent = data["agent"].as_str().unwrap_or("claude");
+    let t = paths::expand(data["transcript"].as_str()?);
+    transcript::session_name(agent, &t, split_key(key).1)
+}
+
 /// Sets the verdict of a session.
 pub fn mark(cfg: &Config, key: &str, result: &str, why: Option<&str>) -> Result<()> {
     if !RESULTS.contains(&result) {
@@ -198,6 +247,8 @@ pub fn mark(cfg: &Config, key: &str, result: &str, why: Option<&str>) -> Result<
     refresh_facts(&mut n);
     n.set("result", Some(result));
     let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
+    let name = session_name(&data, key);
+    apply_title(&mut n, &mut data, key, name.as_deref(), None);
     data["marked_at"] = json!(state::now());
     data["marked_by"] = json!("human");
     let why = why.map(str::trim).filter(|w| !w.is_empty());
@@ -407,6 +458,44 @@ mod tests {
         let n = read(&path).unwrap();
         assert!(n.data().unwrap()["summary"].is_null());
         assert_eq!(n.notice(), None);
+    }
+
+    fn titled(title: Option<&str>, h1: &str, data: Value) -> (Note, Value) {
+        let n = Note::new(&[("uid", Some("u")), ("title", title)], h1, &data, None);
+        (n, data)
+    }
+
+    #[test]
+    fn the_session_name_comes_before_the_model_and_after_the_human() {
+        let key = "claude-52a9bd98-b54a";
+        let d = json!({"schema": SCHEMA});
+        // Nothing yet: the model's title is used.
+        let (mut n, mut data) = titled(None, "claude 52a9bd98", d.clone());
+        assert!(apply_title(&mut n, &mut data, key, None, Some("Model title")));
+        assert_eq!(n.get("title").as_deref(), Some("Model title"));
+        assert_eq!(n.h1().as_deref(), Some("Model title"));
+        assert_eq!(data["title"], json!({"from": "summary", "value": "Model title"}));
+        // A later /rename replaces the title harness set.
+        assert!(apply_title(
+            &mut n,
+            &mut data,
+            key,
+            Some("Sandbox and Solver move"),
+            None
+        ));
+        assert_eq!(n.get("title").as_deref(), Some("Sandbox and Solver move"));
+        assert_eq!(n.h1().as_deref(), Some("Sandbox and Solver move"));
+        // The model never replaces the session's name.
+        assert!(!apply_title(&mut n, &mut data, key, None, Some("Another model title")));
+        assert_eq!(n.get("title").as_deref(), Some("Sandbox and Solver move"));
+        // A title the human typed survives every rename.
+        n.set("title", Some("My own title"));
+        assert!(!apply_title(&mut n, &mut data, key, Some("Renamed again"), Some("x")));
+        assert_eq!(n.get("title").as_deref(), Some("My own title"));
+        // So does an H1 the human changed while the title was empty.
+        let (mut n, mut data) = titled(None, "What I call it", d.clone());
+        assert!(!apply_title(&mut n, &mut data, key, Some("Session name"), None));
+        assert_eq!(n.h1().as_deref(), Some("What I call it"));
     }
 
     #[test]

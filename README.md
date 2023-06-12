@@ -74,6 +74,7 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 | `agent`, `cli`, `model` | The agent, its version and the last model, from the transcript |
 | `cwd`, `head`, `rules` | Where the session ran, the commit, and the rule files the agent could load, as `sha256:` hashes |
 | `threads` | Subagents and nested sessions |
+| `title` | Where the title harness set came from, `session` or `summary`, and its `value`; a title that differs from it is yours |
 | `transcript` | The transcript, read and never rewritten |
 | `started_at`, `marked_at`, `marked_by`, `why` | When the session started and was marked, by whom, and the reason of a failure |
 | `summary` | How the summary was made, below; `null` before the first one |
@@ -95,6 +96,21 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 | `transcript_bytes` | The size of the transcript when it was summarized | The mapping of each provider's counters and
 headers, and the date it was checked, is in
 [docs/specs/20261129-provider-usage.md](docs/specs/20261129-provider-usage.md).
+
+## The title
+
+The title of a note is, in this order:
+
+1. the title you typed in the note, or its H1: never replaced;
+2. the session's own name: the latest `/rename` in Claude Code, or the
+   latest name of the thread in Codex, which Codex may also give a thread
+   by itself;
+3. the summary's title, when the session has no name.
+
+harness reads Claude Code's name from the `custom-title` records of the
+transcript and Codex's from `$CODEX_HOME/session_index.jsonl`, both formats
+the agents keep to themselves; anything unknown is skipped quietly. A later
+`/rename` replaces only a title harness set.
 
 ## The verdict card
 

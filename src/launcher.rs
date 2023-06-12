@@ -164,8 +164,12 @@ fn facts(cfg: &Config, key: &str, ran: Option<std::time::Duration>) -> card::Fac
     let n = store::read(&store::note_path(cfg, key)).ok();
     let get = |k: &str| n.as_ref().and_then(|n| n.get(k));
     let (agent, id) = store::split_key(key);
+    let name = n
+        .as_ref()
+        .and_then(|n| n.data())
+        .and_then(|d| store::session_name(&d, key));
     card::Facts {
-        title: get("title").unwrap_or_else(|| store::placeholder_title(key)),
+        title: get("title").or(name).unwrap_or_else(|| store::placeholder_title(key)),
         agent: agent.to_string(),
         short_id: id.get(..8).unwrap_or(id).to_string(),
         project: get("project").unwrap_or_default(),

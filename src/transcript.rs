@@ -55,6 +55,32 @@ pub fn facts(agent: &str, path: &Path) -> Facts {
     f
 }
 
+/// The name the session was saved under: the latest `/rename` of Claude
+/// Code (a `custom-title` record of the transcript), or the latest entry
+/// of the thread in Codex's `session_index.jsonl`. Both formats are the
+/// agents' own and change between versions: anything unknown is `None`.
+pub fn session_name(agent: &str, path: &Path, id: &str) -> Option<String> {
+    let name = if agent == "codex" {
+        let home = std::env::var_os("CODEX_HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| crate::paths::home().join(".codex"));
+        codex_name(&home.join("session_index.jsonl"), id)
+    } else {
+        lines(path)
+            .filter(|v| v["type"] == "custom-title")
+            .filter_map(|v| v["customTitle"].as_str().map(String::from))
+            .last()
+    };
+    name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
+}
+
+fn codex_name(index: &Path, id: &str) -> Option<String> {
+    lines(index)
+        .filter(|v| v["id"] == id)
+        .filter_map(|v| v["thread_name"].as_str().map(String::from))
+        .last()
+}
+
 /// The words of the human and the agent, without tool calls and their output.
 pub fn dialogue(agent: &str, path: &Path) -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -399,6 +425,41 @@ mod tests {
         let facts = facts("codex", f.path());
         assert_eq!(facts.cli.as_deref(), Some("0.172.0"));
         assert_eq!(facts.model.as_deref(), Some("gpt-6.2-astra"));
+    }
+
+    #[test]
+    fn the_latest_rename_is_the_session_name() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        assert_eq!(session_name("claude", f.path(), "x"), None, "no rename");
+        for l in [
+            r#"{"type":"user","message":{"content":"Hi"}}"#,
+            r#"{"type":"custom-title","customTitle":"first name","sessionId":"x"}"#,
+            r#"{"type":"ai-title","aiTitle":"a generated one","sessionId":"x"}"#,
+            r#"{"type":"custom-title","customTitle":"Sandbox and Solver move","sessionId":"x"}"#,
+            r#"{"type":"custom-title","customTitle":42}"#,
+            "not json",
+        ] {
+            writeln!(f, "{l}").unwrap();
+        }
+        assert_eq!(
+            session_name("claude", f.path(), "x").as_deref(),
+            Some("Sandbox and Solver move")
+        );
+    }
+
+    #[test]
+    fn the_codex_index_names_threads_and_the_latest_entry_wins() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        for l in [
+            r#"{"id":"01a2-aa","thread_name":"first","updated_at":"2026-11-27T14:41:55Z"}"#,
+            r#"{"id":"01a2-bb","thread_name":"other","updated_at":"2026-11-27T14:42:00Z"}"#,
+            r#"{"id":"01a2-aa","thread_name":"Release notes","updated_at":"2026-11-27T14:43:08Z"}"#,
+        ] {
+            writeln!(f, "{l}").unwrap();
+        }
+        assert_eq!(codex_name(f.path(), "01a2-aa").as_deref(), Some("Release notes"));
+        assert_eq!(codex_name(f.path(), "01a2-cc"), None, "the index without the thread");
+        assert_eq!(codex_name(Path::new("/nowhere/session_index.jsonl"), "01a2-aa"), None);
     }
 
     fn t(role: &str, text: &str) -> (String, String) {

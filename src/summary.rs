@@ -441,12 +441,9 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
                 summary["sections"] = json!(prev_sections);
                 "done; sections were edited by hand and kept".to_string()
             };
-            if n.get("title").is_none() && !sec.title.is_empty() {
-                n.set("title", Some(&sec.title));
-                if n.h1().as_deref() == Some(store::placeholder_title(key).as_str()) {
-                    n.set_h1(&sec.title);
-                }
-            }
+            let name = store::session_name(&data, key);
+            let model_title = Some(sec.title.as_str()).filter(|t| !t.is_empty());
+            store::apply_title(&mut n, &mut data, key, name.as_deref(), model_title);
             n.set_notice(None);
             summary["status"] = json!("done");
             summary["fingerprint"] = json!(fp);
