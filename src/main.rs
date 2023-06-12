@@ -9,6 +9,7 @@ mod keys;
 mod launcher;
 mod note;
 mod paths;
+mod progress;
 mod provider;
 mod state;
 mod store;
@@ -17,6 +18,8 @@ mod template;
 #[cfg(test)]
 mod testkit;
 mod transcript;
+mod ui;
+mod watch;
 
 use std::io::{IsTerminal, Read};
 use std::process::ExitCode;
@@ -51,6 +54,9 @@ enum Cmd {
     /// Run an agent as a tracked session and ask for the result after it exits.
     #[command(trailing_var_arg = true)]
     With {
+        /// Return when the agent exits; the summary is written in the background.
+        #[arg(long)]
+        no_wait: bool,
         /// claude or codex.
         #[arg(value_parser = ["claude", "codex"])]
         agent: String,
@@ -118,7 +124,7 @@ fn main() -> ExitCode {
 fn run(cmd: Cmd) -> Result<i32> {
     match cmd {
         Cmd::Init { yes, no_hooks } => init::run(yes, no_hooks)?,
-        Cmd::With { agent, args } => return launcher::run(&agent, &args),
+        Cmd::With { no_wait, agent, args } => return launcher::run(&agent, &args, no_wait),
         Cmd::Mark { result, session, why } => {
             let cfg = Config::load()?;
             let result = launcher::parse_result(&result, "wip").unwrap_or(result);

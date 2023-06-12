@@ -204,8 +204,80 @@ pub fn mark(cfg: &Config, key: &str, result: &str, why: Option<&str>) -> Result<
     if why.is_some() || result != "failure" {
         data["why"] = json!(why);
     }
+    if result == "wip" {
+        unpend(&mut data, &mut n);
+    } else {
+        pend(&mut data, &mut n);
+    }
     n.set_data(&data);
     write(&path, &n)
+}
+
+/// Whether a marked note's summary is behind its transcript: missing,
+/// failed, or made from a shorter transcript. The worker decides exactly.
+pub fn summary_behind(n: &Note) -> bool {
+    if !matches!(n.get("result").as_deref(), Some("success" | "failure")) {
+        return false;
+    }
+    let Some(d) = n.data() else { return false };
+    let s = &d["summary"];
+    if s["status"] != "done" {
+        return true;
+    }
+    let size = d["transcript"]
+        .as_str()
+        .and_then(|t| std::fs::metadata(paths::expand(t)).ok())
+        .map(|m| m.len());
+    let had = s["transcript_bytes"].as_u64();
+    size.is_some() && size != had
+}
+
+/// Asks for a summary of a note already marked: the verdict stays as is.
+pub fn request_summary(cfg: &Config, key: &str) -> Result<()> {
+    let _g = state::global_lock()?;
+    let path = note_path(cfg, key);
+    let mut n = read(&path)?;
+    let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
+    pend(&mut data, &mut n);
+    n.set_data(&data);
+    write(&path, &n)
+}
+
+/// The notice of a summary being written.
+pub fn pending_notice() -> String {
+    let at = chrono::Local::now().format("%H:%M");
+    format!("writing the summary since {at}; this line goes away when it lands.")
+}
+
+/// The notice of a failed summary, with the command to retry.
+pub fn failed_notice(key: &str, error: &str) -> String {
+    let cause: String = error.chars().take(200).collect();
+    format!("the summary failed: {cause}. Retry: `harness summarize {key}`")
+}
+
+/// A summary is due: `status: "pending"` and a notice, before the worker.
+fn pend(data: &mut Value, n: &mut Note) {
+    if !data["summary"].is_object() {
+        data["summary"] = json!({});
+    }
+    data["summary"]["status"] = json!("pending");
+    n.set_notice(Some(("info", &pending_notice())));
+}
+
+/// No summary is due for `wip`: a pending one goes back to what it was.
+fn unpend(data: &mut Value, n: &mut Note) {
+    let s = &mut data["summary"];
+    if s["status"] != "pending" {
+        return;
+    }
+    if s.get("fingerprint").is_some() || s.get("sections").is_some() && s.get("error").is_none() {
+        s["status"] = json!("done");
+    } else if s.get("error").is_some() {
+        s["status"] = json!("failed");
+    } else {
+        *s = Value::Null;
+    }
+    n.set_notice(None);
 }
 
 /// Marks unless the answer keeps a verdict already given: Enter on a marked
@@ -315,6 +387,24 @@ mod tests {
         );
         assert_eq!(key_of_command("claude -p hello"), None);
         assert_eq!(key_of_command("harness with claude --resume"), None);
+    }
+
+    #[test]
+    fn marking_makes_the_summary_pending_and_wip_undoes_it() {
+        let _env = crate::testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = crate::testkit::config(dir.path());
+        let key = crate::testkit::note(&cfg, dir.path(), "aaaa0000-1111-2222-3333-444444444444", &[]);
+        let path = note_path(&cfg, &key);
+        mark(&cfg, &key, "success", None).unwrap();
+        let n = read(&path).unwrap();
+        assert_eq!(n.data().unwrap()["summary"]["status"], "pending");
+        assert!(n.notice().unwrap().starts_with("writing the summary since "));
+        assert_eq!(n.sections(), "");
+        mark(&cfg, &key, "wip", None).unwrap();
+        let n = read(&path).unwrap();
+        assert!(n.data().unwrap()["summary"].is_null());
+        assert_eq!(n.notice(), None);
     }
 
     #[test]

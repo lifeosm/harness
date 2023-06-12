@@ -17,6 +17,7 @@ pub struct Config {
     /// On: every root session gets a note, found by a heuristic.
     pub track_all: bool,
     pub summary: Summary,
+    pub ui: Ui,
     /// Directory → project name. The longest matching prefix wins.
     pub aliases: BTreeMap<String, String>,
 }
@@ -31,6 +32,10 @@ pub struct Summary {
     /// Reasoning effort for OpenAI. Anthropic gets no thinking parameter;
     /// its model may still think, which shows in `usage.reasoning`.
     pub effort: String,
+    /// Whether `harness with` waits for the summary in the terminal.
+    pub wait: bool,
+    /// The whole summary job, retries included, in seconds.
+    pub deadline_seconds: u64,
     /// Seconds to wait before each attempt; not in the config file.
     #[serde(skip)]
     pub retry_delays: Vec<u64>,
@@ -42,6 +47,7 @@ impl Default for Config {
             memory: "~/Reflection/Logbook".into(),
             track_all: false,
             summary: Summary::default(),
+            ui: Ui::default(),
             aliases: BTreeMap::new(),
         }
     }
@@ -53,8 +59,31 @@ impl Default for Summary {
             provider: "openai".into(),
             model: String::new(),
             effort: "max".into(),
+            wait: true,
+            deadline_seconds: 300,
             retry_delays: vec![0, 10, 60],
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ui {
+    /// false: no spinner, no ticking clock, no cursor movement.
+    pub motion: bool,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Ui { motion: true }
+    }
+}
+
+impl Ui {
+    /// `motion`, unless `HARNESS_MOTION=0` turns it off.
+    pub fn motion(&self) -> bool {
+        let off = std::env::var("HARNESS_MOTION").is_ok_and(|v| matches!(v.as_str(), "0" | "false" | "off"));
+        self.motion && !off
     }
 }
 
@@ -134,9 +163,19 @@ pub fn template(aliases: &BTreeMap<String, String>, commented: &BTreeMap<String,
          # Reasoning effort for openai: low, medium, high, xhigh, max.\n\
          # The request never asks for reasoning summaries.\n\
          effort = \"max\"\n\
+         # true: `harness with` stays and shows the summary being written;\n\
+         # Esc lets it go on in the background. false: return at once.\n\
+         wait = true\n\
+         # The whole summary job, retries included, in seconds.\n\
+         deadline_seconds = 300\n\
          \n\
          # The language and the headings of the sections come from the Session\n\
          # template in the Logbook: 4. Resources/Assets/Templates/Content/Session.md\n\
+         \n\
+         [ui]\n\
+         # false: no spinner, no ticking clock, no cursor movement;\n\
+         # HARNESS_MOTION=0 does the same.\n\
+         motion = true\n\
          \n\
          # Directory = project. The longest matching prefix wins; a directory\n\
          # without an alias is written as is.\n\
@@ -169,6 +208,9 @@ mod tests {
         assert_eq!(cfg.summary.model(), "gpt-6-luna");
         assert_eq!(cfg.summary.effort, "max");
         assert_eq!(cfg.summary.retry_delays, [0, 10, 60]);
+        assert!(cfg.summary.wait);
+        assert_eq!(cfg.summary.deadline_seconds, 300);
+        assert!(cfg.ui.motion);
     }
 
     #[test]

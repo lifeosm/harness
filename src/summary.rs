@@ -1,8 +1,8 @@
 //! The summary of a marked session: a title and four sections, written by
 //! one model through its API. The verdict stays the human's.
 
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::config::Config;
 use crate::note::SCHEMA;
 use crate::paths;
+use crate::progress::{Phase, Progress};
 use crate::provider::{self, Transient};
 use crate::state;
 use crate::store;
@@ -115,9 +116,10 @@ fn parse_sections(v: &Value) -> Result<Sections> {
     Ok(s)
 }
 
-/// Starts `harness summarize --pending` detached from the terminal.
-pub fn spawn_background(keys: &[String]) {
-    let Ok(exe) = std::env::current_exe() else { return };
+/// Starts `harness summarize --pending` detached from the terminal: its
+/// own sessions first, then any note still pending.
+pub fn spawn_background(keys: &[String]) -> Option<Child> {
+    let Ok(exe) = std::env::current_exe() else { return None };
     let log = paths::state_dir().join("harness.log");
     let _ = std::fs::create_dir_all(paths::state_dir());
     let out = std::fs::OpenOptions::new().create(true).append(true).open(&log);
@@ -140,9 +142,38 @@ pub fn spawn_background(keys: &[String]) {
             Ok(())
         });
     }
-    if let Err(e) = cmd.spawn() {
-        state::log(&format!("summarize: cannot start: {e}"));
+    match cmd.spawn() {
+        Ok(c) => Some(c),
+        Err(e) => {
+            state::log(&format!("summarize: cannot start: {e}"));
+            None
+        }
     }
+}
+
+/// The median `duration_ms` of the last summaries with this provider, model
+/// and effort; none before three were measured.
+pub fn usual_duration(cfg: &Config) -> Option<u64> {
+    let s = &cfg.summary;
+    let effort = if s.provider == "openai" {
+        json!(s.effort)
+    } else {
+        Value::Null
+    };
+    let mut v: Vec<u64> = store::list(cfg)
+        .into_iter()
+        .filter_map(|(_, n)| n.data())
+        .map(|d| d["summary"].clone())
+        .filter(|x| x["status"] == "done" && x["provider"] == s.provider.as_str())
+        .filter(|x| x["model"] == s.model().as_str() && x["effort"] == effort)
+        .filter_map(|x| x["duration_ms"].as_u64())
+        .take(20)
+        .collect();
+    if v.len() < 3 {
+        return None;
+    }
+    v.sort_unstable();
+    Some(v[v.len() / 2])
 }
 
 /// Notes marked success or failure whose summary is missing or failed.
@@ -161,9 +192,12 @@ pub fn pending(cfg: &Config) -> Vec<String> {
 /// What the model was given, in bytes: the `input` of the note.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
+    /// The whole message: the verdict, then the dialogue as sent.
     pub text: String,
     pub turns: usize,
+    /// The dialogue before the cut, and as sent.
     pub dialogue_bytes: usize,
+    pub sent_bytes: usize,
     pub limit_bytes: usize,
     pub cut: bool,
 }
@@ -174,7 +208,7 @@ impl Input {
             "extractor": EXTRACTOR,
             "turns": self.turns,
             "dialogue_bytes": self.dialogue_bytes,
-            "sent_bytes": self.text.len(),
+            "sent_bytes": self.sent_bytes,
             "limit_bytes": self.limit_bytes,
             "cut": self.cut,
         })
@@ -190,12 +224,13 @@ pub fn input(turns: &[(String, String)], result: &str, why: Option<&str>, limit:
     }
     text.push_str("\n\nTranscript:\n\n");
     let sent = transcript::as_text(turns, limit);
-    let cut = sent.len() < dialogue.len();
+    let cut = sent != dialogue;
     text.push_str(&sent);
     Input {
         text,
         turns: turns.len(),
         dialogue_bytes: dialogue.len(),
+        sent_bytes: sent.len(),
         limit_bytes: limit,
         cut,
     }
@@ -220,6 +255,20 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
     let Some(_busy) = state::try_lock(&format!("summary-{key}")) else {
         return Ok("already running".into());
     };
+    let mut progress = Progress::start(key);
+    let outcome = run(cfg, key, force, &mut progress);
+    match &outcome {
+        Ok(m) if m.starts_with("failed") => progress.message = Some(m.clone()),
+        Ok(m) => progress.message = Some(m.clone()),
+        Err(e) => progress.message = Some(format!("failed: {e:#}")),
+    }
+    let failed = progress.message.as_deref().is_some_and(|m| m.starts_with("failed"));
+    let _ = progress.with(if failed { Phase::Failed } else { Phase::Done });
+    outcome
+}
+
+fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<String> {
+    let started = Instant::now();
     let path = store::note_path(cfg, key);
     let n = store::read(&path)?;
     let result = n.get("result").unwrap_or_default();
@@ -249,23 +298,41 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
         "prompt": {"source": "built-in", "sha256": sha(&prompt), "contract": CONTRACT},
         "headings": tpl.headings,
     });
+    progress.model = s.model();
+    progress.effort = effort.as_str().map(String::from);
+    progress.transcript_bytes = size;
+    progress.save();
 
     let turns = match transcript.as_ref() {
         Some(t) if t.exists() => transcript::dialogue(&agent, t),
         _ => vec![],
     };
     let input = input(&turns, &result, data["why"].as_str(), LIMIT);
+    progress.turns = Some(input.turns);
+    progress.sent_bytes = Some(input.sent_bytes);
+    progress.cut = Some(input.cut);
+    *progress = std::mem::take(progress).with(Phase::Extracted);
     let fp = fingerprint(&input.text, &prompt, &tpl.headings, &s.provider, &s.model(), &effort);
-    if !force && prev["status"] == "done" {
+    if !force {
         let same = match prev["fingerprint"].as_str() {
-            Some(old) => old == fp,
+            Some(old) => old == fp && matches!(prev["status"].as_str(), Some("done" | "pending")),
             None => false,
         };
         if same {
+            if prev["status"] == "pending" || n.notice().is_some() {
+                let _g = state::global_lock()?;
+                let mut n = store::read(&path)?;
+                let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
+                data["summary"]["status"] = json!("done");
+                n.set_data(&data);
+                n.set_notice(None);
+                store::write(&path, &n)?;
+            }
             return Ok("up to date".into());
         }
     }
 
+    let deadline = Duration::from_secs(s.deadline_seconds.max(1));
     let mut attempts = 0u64;
     let mut duration_ms = 0u64;
     let mut usage = Value::Null;
@@ -281,12 +348,20 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
             bail!("the transcript has no dialogue");
         }
         let delays = &s.retry_delays;
-        let mut last = None;
+        let mut last: Option<anyhow::Error> = None;
         for (i, d) in delays.iter().enumerate() {
-            std::thread::sleep(Duration::from_secs(*d));
+            let wait = Duration::from_secs(*d);
+            let left = deadline.saturating_sub(started.elapsed());
+            if left <= wait {
+                break;
+            }
+            std::thread::sleep(wait);
             attempts += 1;
-            let (reply, ms) =
-                provider::timed(|| provider::call(&s, &prompt, &input.text, &schema(), Duration::from_secs(900)));
+            progress.attempt = attempts as u32;
+            progress.retry = last.as_ref().map(|e| provider::short(&format!("{e:#}")));
+            *progress = std::mem::take(progress).with(Phase::Waiting);
+            let left = deadline.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
+            let (reply, ms) = provider::timed(|| provider::call(&s, &prompt, &input.text, &schema(), left));
             duration_ms += ms;
             match reply {
                 Ok(r) => {
@@ -302,9 +377,13 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
                 Err(e) => return Err(e),
             }
         }
-        Err(last.unwrap_or_else(|| anyhow!("no attempt made")))
+        match last {
+            Some(e) => Err(e.context(format!("no answer within {} s", deadline.as_secs()))),
+            None => Err(anyhow!("no answer within {} s", deadline.as_secs())),
+        }
     })();
 
+    *progress = std::mem::take(progress).with(Phase::Writing);
     let _g = state::global_lock()?;
     let mut n = store::read(&path)?;
     let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
@@ -314,9 +393,12 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
         summary["input"] = input.record();
     }
     if !usage.is_null() {
+        progress.input_tokens = usage["input"].as_u64();
+        progress.output_tokens = usage["output"].as_u64();
         summary["usage"] = usage;
     }
     if attempts > 0 {
+        progress.duration_ms = Some(duration_ms);
         summary["duration_ms"] = json!(duration_ms);
         summary["attempts"] = json!(attempts);
     }
@@ -343,14 +425,17 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
                     n.set_h1(&sec.title);
                 }
             }
+            n.set_notice(None);
             summary["status"] = json!("done");
             summary["fingerprint"] = json!(fp);
             summary["transcript_bytes"] = json!(size);
             message
         }
         Err(e) => {
+            let error = provider::short(&format!("{e:#}"));
+            n.set_notice(Some(("warning", &store::failed_notice(key, &error))));
             summary["status"] = json!("failed");
-            summary["error"] = json!(provider::short(&format!("{e:#}")));
+            summary["error"] = json!(error);
             if let Some(h) = prev_sections {
                 summary["sections"] = json!(h);
             }

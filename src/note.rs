@@ -5,6 +5,15 @@ use serde_json::Value;
 
 pub const SCHEMA: &str = "harness/session@1";
 const FENCE: &str = "```json";
+/// What follows the callout type in harness's notice: `> [!info] harness: …`.
+const NOTICE: &str = "] harness: ";
+
+fn is_notice(line: &str) -> bool {
+    line.starts_with("> [!")
+        && line
+            .split_once(NOTICE)
+            .is_some_and(|(kind, _)| kind.len() > 4 && kind[4..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
 
 #[derive(Debug, Clone)]
 pub struct Note {
@@ -183,6 +192,13 @@ impl Note {
     }
 
     fn sections_span(&self) -> (usize, usize) {
+        let (h1, end) = self.after_h1();
+        let start = self.notice_span().map(|(_, b)| b).unwrap_or(h1);
+        (start.min(end), end)
+    }
+
+    /// The end of the H1 line and the start of the data block.
+    fn after_h1(&self) -> (usize, usize) {
         let end = self.data_span().map(|(s, _, _)| s).unwrap_or(self.body.len());
         let mut off = 0;
         let mut start = 0;
@@ -197,6 +213,40 @@ impl Note {
             off += line.len();
         }
         (start.min(end), end)
+    }
+
+    /// The span of harness's notice: the first line after the H1, if it is
+    /// `> [!kind] harness: …`, from the end of the H1 to the end of the line.
+    fn notice_span(&self) -> Option<(usize, usize)> {
+        let (h1, end) = self.after_h1();
+        let rest = &self.body[h1..end];
+        let lead = rest.len() - rest.trim_start_matches(['\n', '\r']).len();
+        let line = rest[lead..].split('\n').next().unwrap_or("");
+        is_notice(line).then(|| (h1, h1 + lead + line.trim_end_matches('\r').len()))
+    }
+
+    /// harness's notice under the H1, without its callout marker.
+    pub fn notice(&self) -> Option<String> {
+        let (a, b) = self.notice_span()?;
+        let line = self.body[a..b].trim();
+        Some(line.split_once(NOTICE).map(|(_, t)| t.to_string()).unwrap_or_default())
+    }
+
+    /// Puts a notice under the H1, `kind` being a callout type such as
+    /// `info` or `warning`; `None` removes it. Not part of the sections.
+    pub fn set_notice(&mut self, notice: Option<(&str, &str)>) {
+        let line = notice.map(|(kind, text)| format!("> [!{kind}{NOTICE}{}", text.replace('\n', " ")));
+        match (self.notice_span(), line) {
+            (Some((a, b)), Some(l)) => self.body.replace_range(a..b, &format!("\n\n{l}")),
+            (Some((a, b)), None) => self.body.replace_range(a..b, ""),
+            (None, Some(l)) => {
+                let (h1, _) = self.after_h1();
+                if self.body[..h1].lines().any(|x| x.starts_with("# ")) {
+                    self.body.insert_str(h1, &format!("\n\n{l}"));
+                }
+            }
+            (None, None) => {}
+        }
     }
 }
 
@@ -328,6 +378,33 @@ mod tests {
         n = Note::parse(&text);
         assert_eq!(n.data().unwrap()["agent"], "claude");
         assert!(n.sections().contains("\"a\": 1"));
+    }
+
+    #[test]
+    fn the_notice_is_not_part_of_the_sections() {
+        let mut n = sample();
+        n.set_sections("## About\n\nText.");
+        let before = n.sections();
+        n.set_notice(Some(("info", "writing the summary since 10:54.")));
+        assert_eq!(n.notice().as_deref(), Some("writing the summary since 10:54."));
+        assert_eq!(n.sections(), before);
+        assert!(
+            n.render()
+                .contains("# claude abc\n\n> [!info] harness: writing the summary since 10:54.\n\n## About")
+        );
+        n.set_notice(Some(("warning", "the summary failed.")));
+        assert_eq!(n.render().matches("harness:").count(), 1);
+        n.set_sections("## About\n\nNew.");
+        assert_eq!(n.notice().as_deref(), Some("the summary failed."));
+        n.set_notice(None);
+        assert_eq!(n.notice(), None);
+        assert!(n.render().contains("# claude abc\n\n## About\n\nNew.\n\n```json"));
+        // A quote of the human is not ours.
+        let mut h = sample();
+        h.set_sections("> [!info] mine: a callout of the human");
+        assert_eq!(h.notice(), None);
+        h.set_notice(None);
+        assert!(h.sections().contains("mine"));
     }
 
     #[test]

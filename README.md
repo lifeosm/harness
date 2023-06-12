@@ -48,8 +48,8 @@ harness with claude   # or: harness with codex [args]
 - The frontmatter holds `uid`, `title`, `project`, `session` and `result`;
   everything else is in a `json` block with the schema `harness/session@1`.
 - A session marked `success` or `failure` gets a title and its sections
-  (about, decisions, agreements, open questions) from one model in the
-  background: OpenAI Responses (`gpt-6-luna`, `store: false`) or Anthropic.
+  (about, decisions, agreements, open questions) from one model, while
+  `harness with` shows it being written: OpenAI Responses (`gpt-6-luna`, `store: false`) or Anthropic.
   A failed summary is retried by `harness summarize --pending` and after the
   next `harness with`. The headings, and so the language, of the sections
   come from the Sparkle template `4. Resources/Assets/Templates/Content/Session.md`
@@ -85,7 +85,7 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 | `provider`, `model`, `effort` | Who wrote it; `effort` is OpenAI's and `null` for Anthropic |
 | `prompt` | `source` of the instructions, their `sha256`, and the `contract` of the answer, `session-summary@1` |
 | `headings` | The four headings of the template, which set the language |
-| `input` | What the model was given: `extractor`, `turns`, `dialogue_bytes`, `sent_bytes`, `limit_bytes` and whether it was `cut` |
+| `input` | What the model was given: the `extractor`, the dialogue's `turns`, its size before the cut (`dialogue_bytes`) and as sent (`sent_bytes`), the `limit_bytes`, and whether it was `cut`; the verdict and the reason go before it |
 | `usage` | Tokens: `input` (cached ones included), `cached`, `cache_write`, `output` (reasoning included), `reasoning`, and the provider's `raw` object; a counter the provider did not return is absent |
 | `duration_ms`, `attempts` | The time harness waited for the provider, over all attempts, and their number |
 | `server_ms` | The provider's own processing time of the last attempt, from its response header; OpenAI and Anthropic do not say their headers measure the same span, so compare it within one provider |
@@ -95,6 +95,36 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 | `transcript_bytes` | The size of the transcript when it was summarized | The mapping of each provider's counters and
 headers, and the date it was checked, is in
 [docs/specs/20261129-provider-usage.md](docs/specs/20261129-provider-usage.md).
+
+## Waiting for the summary
+
+After the verdict, `harness with` stays and shows the summary being written,
+phase by phase, as the worker observes them: the transcript read, the
+dialogue taken and whether it was cut, the wait for the model with the
+attempt and the reason of a retry, and the result with its time and tokens.
+
+```text
+ ◢ harness · ✔ success · Sandbox and Solver move
+ ┃ ✔ read 8.4 MB · ✔ 137 turns, 181 KB, not cut
+ ┃ ⠹ gpt-6-luna · effort max · 0:42 (usually about 1:10)
+ ┗ esc continue in the background
+```
+
+- The summary is written by a detached worker; the terminal only watches
+  it. Esc or Ctrl-C lets it go on in the background, and closing the
+  terminal does not stop it. The exit code is always the agent's.
+- On marking, the note gets `summary.status: "pending"` and a line under its
+  title, `> [!info] harness: writing the summary since 10:54; …`, which is not
+  part of the sections and goes away when the summary lands. A failed
+  summary leaves `> [!warning] harness: the summary failed: …` with the
+  command to retry, `harness summarize <id>`.
+- A job, retries included, has 5 minutes: `[summary] deadline_seconds`.
+- `[summary] wait = false` or `harness with --no-wait claude …` returns at
+  once, as v0.1 did; so does a session without a terminal.
+- `[ui] motion = false` or `HARNESS_MOTION=0` prints each phase as a new
+  line: no spinner, no ticking clock, no cursor movement.
+- The usual time appears after three summaries with the same model and
+  effort.
 
 ## Back to a session
 

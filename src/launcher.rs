@@ -9,11 +9,14 @@ use anyhow::Result;
 
 use crate::config::Config;
 use crate::hook::MARKERS;
+use crate::progress;
 use crate::state::{self, Launch};
 use crate::store;
 use crate::summary;
+use crate::ui;
+use crate::watch;
 
-pub fn run(agent: &str, args: &[String]) -> Result<i32> {
+pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     let mut cmd = Command::new(agent);
     cmd.args(args);
 
@@ -83,14 +86,55 @@ pub fn run(agent: &str, args: &[String]) -> Result<i32> {
                 }
                 if changed && result != "wip" {
                     marked.push(key.clone());
+                } else if !changed && store::read(&store::note_path(&cfg, key)).is_ok_and(|n| store::summary_behind(&n))
+                {
+                    // A resumed session keeps its verdict, but its summary is behind.
+                    store::request_summary(&cfg, key)?;
+                    marked.push(key.clone());
                 }
             }
             Ok(None) => {}
             Err(e) => eprintln!("harness: {e:#}"),
         }
     }
-    summary::spawn_background(&marked);
+    if marked.is_empty() {
+        let _ = summary::spawn_background(&marked);
+        return Ok(code);
+    }
+    let since = progress::now_ms();
+    let worker = summary::spawn_background(&marked);
+    if worker.is_none() {
+        for key in &marked {
+            eprintln!(
+                " {} harness: the summary could not start; retry: harness summarize {key}",
+                ui::fail()
+            );
+        }
+        return Ok(code);
+    }
+    if !ask || no_wait || !cfg.summary.wait {
+        eprintln!(
+            " {} harness: the summary is written in the background and lands in the note",
+            ui::mark()
+        );
+        return Ok(code);
+    }
+    let items: Vec<watch::Item> = marked.iter().map(|k| item(&cfg, k)).collect();
+    let deadline = std::time::Duration::from_secs(cfg.summary.deadline_seconds);
+    watch::watch(&items, worker, since, deadline, cfg.ui.motion() && ui::mode().unicode);
     Ok(code)
+}
+
+/// What the watch shows of a session, and how long its summary usually takes.
+fn item(cfg: &Config, key: &str) -> watch::Item {
+    let n = store::read(&store::note_path(cfg, key)).ok();
+    let get = |k: &str| n.as_ref().and_then(|n| n.get(k));
+    watch::Item {
+        key: key.to_string(),
+        title: get("title").unwrap_or_else(|| store::placeholder_title(key)),
+        result: get("result").unwrap_or_default(),
+        usually_ms: summary::usual_duration(cfg),
+    }
 }
 
 fn ask_result(cfg: &Config, key: &str) -> Result<Option<(String, Option<String>)>> {
