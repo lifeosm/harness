@@ -21,9 +21,9 @@ use crate::transcript;
 
 /// The shape of the answer the model is asked for: `schema()`.
 pub const CONTRACT: &str = "session-summary@1";
-/// How the dialogue is taken from the transcript and cut to the limit.
-pub const EXTRACTOR: &str = "dialogue@1";
-const LIMIT: usize = 300_000;
+/// How the dialogue is taken from the transcript and cut to the limit:
+/// `@2` cuts by turns and keeps the human's words whole.
+pub const EXTRACTOR: &str = "dialogue@2";
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Sections {
@@ -198,37 +198,46 @@ pub struct Input {
     pub dialogue_bytes: usize,
     pub sent_bytes: usize,
     pub limit_bytes: usize,
-    pub cut: bool,
+    pub cut: transcript::Cut,
 }
 
 impl Input {
     pub fn record(&self) -> Value {
-        json!({
+        let mut v = json!({
             "extractor": EXTRACTOR,
             "turns": self.turns,
             "dialogue_bytes": self.dialogue_bytes,
             "sent_bytes": self.sent_bytes,
             "limit_bytes": self.limit_bytes,
-            "cut": self.cut,
-        })
+            "cut": self.cut.is_cut(),
+        });
+        if self.cut.is_cut() {
+            v["shortened"] = json!(self.cut.shortened);
+            v["removed"] = json!(self.cut.removed);
+            v["truncated"] = json!(self.cut.truncated);
+        }
+        v
     }
 }
 
-/// The verdict, then the dialogue, cut to the limit.
+/// The verdict, then the dialogue, cut to the limit by turns.
 pub fn input(turns: &[(String, String)], result: &str, why: Option<&str>, limit: usize) -> Input {
-    let dialogue = transcript::as_text(turns, usize::MAX);
+    let dialogue_bytes = transcript::as_text(turns).len();
+    let mut cut = transcript::cut(turns, limit);
     let mut text = format!("Verdict of the human: {result}.");
     if let Some(why) = why {
         text.push_str(&format!(" Why: {why}"));
     }
+    if let Some(note) = cut.note() {
+        text.push_str(&format!("\n\n{note}"));
+    }
     text.push_str("\n\nTranscript:\n\n");
-    let sent = transcript::as_text(turns, limit);
-    let cut = sent != dialogue;
+    let sent = std::mem::take(&mut cut.text);
     text.push_str(&sent);
     Input {
         text,
         turns: turns.len(),
-        dialogue_bytes: dialogue.len(),
+        dialogue_bytes,
         sent_bytes: sent.len(),
         limit_bytes: limit,
         cut,
@@ -310,10 +319,10 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
         Some(t) if t.exists() => transcript::dialogue(&agent, t),
         _ => vec![],
     };
-    let input = input(&turns, &result, data["why"].as_str(), LIMIT);
+    let input = input(&turns, &result, data["why"].as_str(), s.limit_bytes);
     progress.turns = Some(input.turns);
     progress.sent_bytes = Some(input.sent_bytes);
-    progress.cut = Some(input.cut);
+    progress.cut = Some(input.cut.is_cut());
     *progress = std::mem::take(progress).with(Phase::Extracted);
     let prompt_text = prompt.as_ref().map(|p| p.text.clone()).unwrap_or_default();
     let fp = fingerprint(
@@ -589,6 +598,8 @@ mod tests {
         assert_eq!(sum["usage"]["reasoning"], 120);
         assert_eq!(sum["input"]["turns"], 2);
         assert_eq!(sum["input"]["cut"], false);
+        assert_eq!(sum["input"]["limit_bytes"], 300_000);
+        assert_eq!(sum["input"]["extractor"], EXTRACTOR);
         assert_eq!(sum["prompt"]["contract"], CONTRACT);
         assert_eq!(sum["headings"][0], "About");
         assert!(sum["sections"].as_str().unwrap().starts_with("sha256:"));

@@ -85,7 +85,7 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 | `provider`, `model`, `effort` | Who wrote it; `effort` is OpenAI's and `null` for Anthropic |
 | `prompt` | `source` of the instructions, their `sha256`, and the `contract` of the answer, `session-summary@1` |
 | `headings` | The four headings of the template, which set the language |
-| `input` | What the model was given: the `extractor`, the dialogue's `turns`, its size before the cut (`dialogue_bytes`) and as sent (`sent_bytes`), the `limit_bytes`, and whether it was `cut`; the verdict and the reason go before it |
+| `input` | What the model was given: the `extractor`, the dialogue's `turns`, its size before the cut (`dialogue_bytes`) and as sent (`sent_bytes`), the `limit_bytes`, whether it was `cut`, and if so how many turns were `shortened`, `removed` and `truncated`; the verdict and the reason go before it |
 | `usage` | Tokens: `input` (cached ones included), `cached`, `cache_write`, `output` (reasoning included), `reasoning`, and the provider's `raw` object; a counter the provider did not return is absent |
 | `duration_ms`, `attempts` | The time harness waited for the provider, over all attempts, and their number |
 | `server_ms` | The provider's own processing time of the last attempt, from its response header; OpenAI and Anthropic do not say their headers measure the same span, so compare it within one provider |
@@ -159,6 +159,22 @@ attempt and the reason of a retry, and the result with its time and tokens.
   line: no spinner, no ticking clock, no cursor movement.
 - The usual time appears after three summaries with the same model and
   effort.
+
+## What the summary sees
+
+The model gets the verdict, the reason, and the dialogue: the words of you
+and the agent. Tool calls and their results, thinking and subagents are not
+in it, and the prompt says so: what the agent says it did is written as its
+account, not as a checked fact.
+
+The dialogue goes whole up to `[summary] limit_bytes`, 300 000 bytes by
+default (an 8.4 MB transcript of a long session had 181 KB of dialogue).
+Over the limit, your turns are kept whole; the agent's long turns are
+shortened to their beginning and end, oldest first, and then whole turns of
+the agent are removed from the middle out, each run marked with what was
+removed. Only if your turns alone do not fit are the longest cut, each
+keeping its role. `summary.input` records the sizes, whether the dialogue
+was cut, and how many turns were shortened and removed.
 
 ## The prompt
 

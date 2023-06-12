@@ -36,6 +36,8 @@ pub struct Summary {
     pub wait: bool,
     /// The whole summary job, retries included, in seconds.
     pub deadline_seconds: u64,
+    /// The most of the dialogue sent to the model, in bytes.
+    pub limit_bytes: usize,
     /// Seconds to wait before each attempt; not in the config file.
     #[serde(skip)]
     pub retry_delays: Vec<u64>,
@@ -61,6 +63,7 @@ impl Default for Summary {
             effort: "max".into(),
             wait: true,
             deadline_seconds: 300,
+            limit_bytes: 300_000,
             retry_delays: vec![0, 10, 60],
         }
     }
@@ -168,6 +171,9 @@ pub fn template(aliases: &BTreeMap<String, String>, commented: &BTreeMap<String,
          wait = true\n\
          # The whole summary job, retries included, in seconds.\n\
          deadline_seconds = 300\n\
+         # The most of the dialogue sent, in bytes. Over it, the human's turns\n\
+         # stay whole and the agent's are shortened, then removed from the middle.\n\
+         limit_bytes = 300000\n\
          \n\
          # The language and the headings of the sections come from the Session\n\
          # template in the Logbook: 4. Resources/Assets/Templates/Content/Session.md\n\
@@ -210,6 +216,7 @@ mod tests {
         assert_eq!(cfg.summary.retry_delays, [0, 10, 60]);
         assert!(cfg.summary.wait);
         assert_eq!(cfg.summary.deadline_seconds, 300);
+        assert_eq!(cfg.summary.limit_bytes, 300_000);
         assert!(cfg.ui.motion);
     }
 

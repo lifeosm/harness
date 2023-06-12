@@ -39,6 +39,10 @@ Empty if none.
 Each list item is one sentence. No preamble, no markdown inside the fields. \
 The verdict of the human comes before the transcript: use it to find open \
 questions, but do not restate it.
+The transcript holds only the words of the human and the agent: tool calls \
+and their results, thinking and subagents are not in it. What the agent says \
+it did or found is its own account, not a checked fact: write it as such. \
+A long transcript may be cut; marks like [… …] show where.
 ";
 
 /// Instructions with their placeholder filled, and where they came from.
