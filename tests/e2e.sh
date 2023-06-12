@@ -76,6 +76,7 @@ grep -q '"ref": "codex-' "$note" || fail "nested codex thread"
 ok "root note with a subagent and a nested codex exec in threads"
 
 # 3. A Codex root through a terminal: the launcher asks, failure asks why.
+#    TERM=dumb asks by line; the card itself is checked by hand (HRNS-16).
 cat >"$sandbox/ask.exp" <<'EOF'
 set timeout 180
 spawn {*}$argv
@@ -85,7 +86,7 @@ expect "Why (optional): "
 send "wrong answer\r"
 expect eof
 EOF
-expect "$sandbox/ask.exp" "$bin" with "${codex_exec[@]}" "Reply with the single word ROOT" >/dev/null
+TERM=dumb expect "$sandbox/ask.exp" "$bin" with "${codex_exec[@]}" "Reply with the single word ROOT" >/dev/null
 cnote=$(ls "$stream"/codex-*.md)
 grep -q '^result: failure$' "$cnote" || fail "launcher did not mark failure"
 grep -q '"why": "wrong answer"' "$cnote" || fail "why"

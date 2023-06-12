@@ -7,6 +7,7 @@ use std::process::Command;
 
 use anyhow::Result;
 
+use crate::card;
 use crate::config::Config;
 use crate::hook::MARKERS;
 use crate::progress;
@@ -57,8 +58,13 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     };
     // The agent owns the terminal now; Ctrl-C and Ctrl-\ are its keys.
     let old = ignore_signals();
+    let termios = Termios::save();
+    let began = std::time::Instant::now();
     let status = child.wait();
+    let ran = began.elapsed();
     restore_signals(old);
+    // An agent that died in raw mode leaves the terminal as it was.
+    termios.restore();
     let code = match status {
         Ok(s) => s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)),
         Err(_) => 1,
@@ -74,13 +80,36 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
 
     let ask = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let mut marked = Vec::new();
+    let several = roots.len() > 1;
+    let mut cancelled = false;
     for key in roots.iter().filter(|k| store::note_path(&cfg, k).exists()) {
-        if !ask {
+        if !ask || cancelled {
             continue;
         }
-        match ask_result(&cfg, key) {
+        let facts = facts(&cfg, key, (!several).then_some(ran));
+        let answer = if card::fits() {
+            match card::ask(facts.clone()) {
+                Ok(card::Outcome::Save { result, why }) => Ok(Some((result, why))),
+                Ok(card::Outcome::Skip) => Ok(None),
+                Ok(card::Outcome::Cancel) => {
+                    cancelled = true;
+                    Ok(None)
+                }
+                Err(e) => {
+                    state::log(&format!("card: {e:#}; asking by line"));
+                    termios.restore();
+                    ask_result(&cfg, key)
+                }
+            }
+        } else {
+            ask_result(&cfg, key)
+        };
+        match answer {
             Ok(Some((result, why))) => {
                 let changed = store::mark_if_changed(&cfg, key, &result, why.as_deref())?;
+                for l in card::receipt(&facts, &result, why.as_deref(), changed) {
+                    eprintln!("{l}");
+                }
                 if let Ok(n) = store::read(&store::note_path(&cfg, key)) {
                     eprintln!("{}", store::resume_line(&n, key, &cwd));
                 }
@@ -93,10 +122,15 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
                     marked.push(key.clone());
                 }
             }
-            Ok(None) => {}
+            Ok(None) => {
+                for l in card::receipt(&facts, &facts.current, None, false) {
+                    eprintln!("{l}");
+                }
+            }
             Err(e) => eprintln!("harness: {e:#}"),
         }
     }
+    termios.restore();
     if marked.is_empty() {
         let _ = summary::spawn_background(&marked);
         return Ok(code);
@@ -123,6 +157,25 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     let deadline = std::time::Duration::from_secs(cfg.summary.deadline_seconds);
     watch::watch(&items, worker, since, deadline, cfg.ui.motion() && ui::mode().unicode);
     Ok(code)
+}
+
+/// What the card shows of a session.
+fn facts(cfg: &Config, key: &str, ran: Option<std::time::Duration>) -> card::Facts {
+    let n = store::read(&store::note_path(cfg, key)).ok();
+    let get = |k: &str| n.as_ref().and_then(|n| n.get(k));
+    let (agent, id) = store::split_key(key);
+    card::Facts {
+        title: get("title").unwrap_or_else(|| store::placeholder_title(key)),
+        agent: agent.to_string(),
+        short_id: id.get(..8).unwrap_or(id).to_string(),
+        project: get("project").unwrap_or_default(),
+        ran,
+        current: get("result").unwrap_or_else(|| "wip".into()),
+        why: n
+            .as_ref()
+            .and_then(|n| n.data())
+            .and_then(|d| d["why"].as_str().map(String::from)),
+    }
 }
 
 /// What the watch shows of a session, and how long its summary usually takes.
@@ -180,6 +233,25 @@ pub fn parse_result(input: &str, current: &str) -> Option<String> {
         return Some(current.to_string());
     }
     store::RESULTS.iter().find(|r| r.starts_with(&s)).map(|r| r.to_string())
+}
+
+/// The terminal modes of stdin, saved before the agent runs.
+struct Termios(Option<libc::termios>);
+
+impl Termios {
+    fn save() -> Termios {
+        // SAFETY: tcgetattr fills a zeroed struct for a descriptor we own.
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        let ok = std::io::stdin().is_terminal() && unsafe { libc::tcgetattr(libc::STDIN_FILENO, &mut t) } == 0;
+        Termios(ok.then_some(t))
+    }
+
+    fn restore(&self) {
+        if let Some(t) = &self.0 {
+            // SAFETY: the modes tcgetattr returned for the same descriptor.
+            unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, t) };
+        }
+    }
 }
 
 type Handlers = [libc::sighandler_t; 2];

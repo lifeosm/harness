@@ -40,8 +40,8 @@ harness with claude   # or: harness with codex [args]
 
 - `harness with claude|codex [args]` runs the agent with a token. Only
   sessions with the token get a note; the hooks do nothing for the others.
-  After the agent exits, harness asks for the result in the same terminal:
-  `success`, `failure` (with an optional why) or `wip` (Enter).
+  After the agent exits, harness asks for the result in the same terminal,
+  in a card: `success`, `failure` (with an optional why) or `wip` (Enter).
 - On the first finished turn the root session gets a note in
   `<Logbook>/1. Stream/<agent>-<session-id>.md`. Subagents and nested
   `claude -p` or `codex exec` runs go to its `threads`.
@@ -95,6 +95,40 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 | `transcript_bytes` | The size of the transcript when it was summarized | The mapping of each provider's counters and
 headers, and the date it was checked, is in
 [docs/specs/20261129-provider-usage.md](docs/specs/20261129-provider-usage.md).
+
+## The verdict card
+
+When the agent exits, harness asks for the verdict in a card drawn under
+the agent's output, never over it:
+
+```text
+╭ ◢ harness ───────────────────────────────────────────────╮
+│                                                          │
+│  Sandbox and Solver move                                 │
+│   claude  52a9bd98   54 min   @Development://harness     │
+│                                                          │
+│  Your result                                             │
+│       success     › failure     wip                      │
+│                                                          │
+│  Why?  optional, one line                                │
+│  > the tests were not run                                │
+│                                                          │
+│  Enter save   Esc back   Ctrl-C cancel                   │
+╰──────────────────────────────────────────────────────────╯
+```
+
+- Arrows, Tab or `s`, `f`, `w` choose, Enter saves: `s⏎`, `f⏎` and a bare
+  `⏎` do what they did. The current result is the default. Failure asks why,
+  in one line; a pasted text never submits it.
+- Esc at the result, or Ctrl-C, leaves the note as it is. The exit code is
+  always the agent's.
+- Once saved, the card folds into two lines in the scrollback, followed by
+  the resume command as plain text.
+- The colours are the site's, in truecolor, 256 or 16 colours; the text
+  keeps your terminal's colour, so light themes read too. `NO_COLOR` keeps
+  the card without colours. `TERM=dumb`, a terminal narrower than 40
+  columns or too short, or any trouble with the card, asks by line as v0.1
+  did: `Result success / failure / [wip]:`.
 
 ## Waiting for the summary
 

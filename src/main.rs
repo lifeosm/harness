@@ -1,6 +1,7 @@
 //! harness: a human marks Claude Code and Codex sessions, and every marked
 //! session becomes a note in the Logbook.
 
+mod card;
 mod config;
 mod context;
 mod hook;

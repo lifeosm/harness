@@ -71,6 +71,11 @@ pub struct Accent {
     pub ansi16: u8,
 }
 
+pub const MAGENTA: Accent = Accent {
+    rgb: (0xff, 0x2b, 0xd6),
+    ansi256: 199,
+    ansi16: 95,
+};
 pub const VIOLET: Accent = Accent {
     rgb: (0x7b, 0x5c, 0xff),
     ansi256: 99,
@@ -85,6 +90,16 @@ pub const DANGER: Accent = Accent {
     rgb: (0xff, 0x4d, 0x6d),
     ansi256: 197,
     ansi16: 91,
+};
+pub const CLAUDE: Accent = Accent {
+    rgb: (0xff, 0xa9, 0x4d),
+    ansi256: 215,
+    ansi16: 93,
+};
+pub const CODEX: Accent = Accent {
+    rgb: (0x38, 0xe8, 0xff),
+    ansi256: 81,
+    ansi16: 96,
 };
 /// The site's background, used as the text on an accent.
 const VOID: (u8, u8, u8) = (0x04, 0x02, 0x0c);
@@ -132,12 +147,12 @@ pub fn verdict(result: &str) -> String {
     if mode().tier == Tier::None {
         return result.to_string();
     }
-    let sym = match result {
-        "success" => ok(),
-        "failure" => fail(),
-        _ => "·",
+    let text = match result {
+        "success" => format!("{} {result}", ok()),
+        "failure" => format!("{} {result}", fail()),
+        _ => result.to_string(),
     };
-    badge(&format!("{sym} {result}"), verdict_accent(result))
+    badge(&text, verdict_accent(result))
 }
 
 fn pick(unicode: &'static str, ascii: &'static str) -> &'static str {

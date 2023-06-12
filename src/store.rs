@@ -284,8 +284,10 @@ fn unpend(data: &mut Value, n: &mut Note) {
 /// note leaves it as it is, `marked_at` and `why` included.
 pub fn mark_if_changed(cfg: &Config, key: &str, result: &str, why: Option<&str>) -> Result<bool> {
     let n = read(&note_path(cfg, key))?;
-    let marked = n.data().is_some_and(|d| !d["marked_at"].is_null());
-    if marked && n.get("result").as_deref() == Some(result) && why.is_none() {
+    let data = n.data().unwrap_or_default();
+    let marked = !data["marked_at"].is_null();
+    let same_why = why.is_none_or(|w| data["why"].as_str() == Some(w.trim()));
+    if marked && n.get("result").as_deref() == Some(result) && same_why {
         return Ok(false);
     }
     mark(cfg, key, result, why)?;
