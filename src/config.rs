@@ -50,7 +50,9 @@ pub struct Summary {
     /// The whole summary job, retries included, in seconds.
     pub deadline_seconds: u64,
     /// The most of the dialogue sent to the model, in bytes; at least 4096.
-    pub limit_bytes: usize,
+    /// Unset: the model's own, see `Summary::limit_bytes`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_bytes: Option<usize>,
     /// Seconds to wait before each attempt; not in the config file.
     #[serde(skip)]
     pub retry_delays: Vec<u64>,
@@ -77,7 +79,7 @@ impl Default for Summary {
             effort: "max".into(),
             wait: true,
             deadline_seconds: 300,
-            limit_bytes: 300_000,
+            limit_bytes: None,
             retry_delays: vec![0, 10, 60],
         }
     }
@@ -104,7 +106,39 @@ impl Ui {
     }
 }
 
+/// The dialogue a model takes by default, in bytes: a heuristic meant to
+/// keep a summary under the price step of a long prompt, not a guarantee.
+/// Measured on 2026-11-29 on one real dialogue, whose English lines were the
+/// denser of the two languages in it: 2.45 bytes per token on
+/// claude-haiku-5-5, 3.76 on gpt-6-luna. Code, logs, hashes, CJK and emoji
+/// were not measured and may be denser. claude-haiku-5-5 bills the whole
+/// request at 5x over 100 000 prompt tokens: 200 000 bytes is about 82 000
+/// tokens of that English. gpt-6-luna bills the whole request at 2x input
+/// and cache, 1.5x output over 272 000 input tokens: 800 000 bytes is about
+/// 213 000. A model is matched by the start of its id, so a dated id of the
+/// same model gets the same limit.
+const MODEL_LIMITS: [(&str, usize); 2] = [("claude-haiku-5-5", 200_000), ("gpt-6-luna", 800_000)];
+/// For a model harness has not measured, with no price step known to it.
+const DEFAULT_LIMIT: usize = 300_000;
+/// Instructions up to this size are within the margin of a model's limit;
+/// a larger prompt file takes its excess from the dialogue.
+const PROMPT_ALLOWANCE: usize = 4096;
+
 impl Summary {
+    /// The configured limit, else the model's less what the instructions
+    /// take over `PROMPT_ALLOWANCE`. A configured limit is taken as is.
+    pub fn limit_bytes(&self, prompt_bytes: usize) -> usize {
+        if let Some(l) = self.limit_bytes {
+            return l;
+        }
+        let model = self.model();
+        let own = MODEL_LIMITS
+            .iter()
+            .find(|(m, _)| model.starts_with(m))
+            .map_or(DEFAULT_LIMIT, |(_, l)| *l);
+        own.saturating_sub(prompt_bytes.saturating_sub(PROMPT_ALLOWANCE))
+    }
+
     pub fn model(&self) -> String {
         if !self.model.is_empty() {
             return self.model.clone();
@@ -467,7 +501,10 @@ pub fn template(rules: &[Rule], aliases: &BTreeMap<String, String>, commented: &
          deadline_seconds = 300\n\
          # The most of the dialogue sent, in bytes. Over it, the human's turns\n\
          # stay whole and the agent's are shortened, then removed from the middle.\n\
-         limit_bytes = 300000\n\
+         # Unset: the model's own, meant to keep under its long-prompt price\n\
+         # (gpt-6-luna 800000, claude-haiku-5-5 200000, any other 300000);\n\
+         # set it only to send more or less than that, in bytes.\n\
+         # limit_bytes =\n\
          \n\
          # The language and the headings of the sections come from the Session\n\
          # template in the Logbook: 4. Resources/Assets/Templates/Content/Session.md\n\
@@ -526,7 +563,31 @@ mod tests {
         assert_eq!(cfg.summary.retry_delays, [0, 10, 60]);
         assert!(cfg.summary.wait);
         assert_eq!(cfg.summary.deadline_seconds, 300);
-        assert_eq!(cfg.summary.limit_bytes, 300_000);
+        assert_eq!(cfg.summary.limit_bytes, None);
+        assert_eq!(cfg.summary.limit_bytes(0), 800_000, "gpt-6-luna by default");
+        let haiku = Summary {
+            provider: "anthropic".into(),
+            model: "claude-haiku-5-5".into(),
+            ..Summary::default()
+        };
+        assert_eq!(haiku.limit_bytes(1000), 200_000);
+        assert_eq!(
+            haiku.limit_bytes(30_000),
+            200_000 - (30_000 - 4096),
+            "a large prompt takes from the dialogue"
+        );
+        let dated = Summary {
+            model: "claude-haiku-5-5-20261101".into(),
+            ..haiku.clone()
+        };
+        assert_eq!(dated.limit_bytes(0), 200_000, "matched by the start of the id");
+        let opus = Summary {
+            provider: "anthropic".into(),
+            ..Summary::default()
+        };
+        assert_eq!(opus.limit_bytes(0), 300_000);
+        let set: Config = toml::from_str("[summary]\nmodel = \"claude-haiku-5-5\"\nlimit_bytes = 50000\n").unwrap();
+        assert_eq!(set.summary.limit_bytes(30_000), 50_000, "the config wins, as is");
         assert!(cfg.ui.motion);
     }
 

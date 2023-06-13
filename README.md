@@ -186,8 +186,26 @@ and the agent. Tool calls and their results, thinking and subagents are not
 in it, and the prompt says so: what the agent says it did is written as its
 account, not as a checked fact.
 
-The dialogue goes whole up to `[summary] limit_bytes`, 300 000 bytes by
-default and never less than 4096 (an 8.4 MB transcript of a long session had 181 KB of dialogue).
+The dialogue goes whole up to `[summary] limit_bytes`, never less than 4096
+(an 8.4 MB transcript of a long session had 181 KB of dialogue). Unset, the
+limit is the model's own: a heuristic meant to keep a summary under the
+price step of a long prompt, where the whole request is billed higher. It
+is not a guarantee: the bytes per token were measured on 2026-11-29 on one
+real dialogue, and code, logs, hashes, CJK or emoji may be denser than its
+English lines.
+
+| Model | Limit | About, in tokens of that English | Price step, for the whole request |
+| --- | --- | --- | --- |
+| `gpt-6-luna` | 800 000 bytes | 213 000 | over 272 000 input tokens: input and cache 2x, output 1.5x |
+| `claude-haiku-5-5` | 200 000 bytes | 82 000 | over 100 000 prompt tokens: 5x |
+| any other | 300 000 bytes | not measured | none known to harness |
+
+In that dialogue English took 2.45 bytes per token on Haiku and 3.76 on
+luna, Russian 3.81 and 5.52. A model is matched by the start of its id, and
+a prompt file over 4 KB takes its excess from the model's limit. Set
+`limit_bytes` in the config to send more or less; it is taken as is, and
+no new harness is needed.
+
 Over the limit, your turns are kept whole; the agent's long turns are
 shortened to their beginning and end, oldest first, and then whole turns of
 the agent are removed from the middle out, each run marked with what was

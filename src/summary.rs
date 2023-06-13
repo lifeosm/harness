@@ -353,12 +353,17 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress, started: I
     let why = data["why"].as_str().map(String::from);
     // The request this run answers; a newer one makes its answer stale.
     let request = data["requests"].clone();
-    let input = input(&turns, &result, why.as_deref(), s.limit_bytes.max(MIN_LIMIT));
+    let prompt_text = prompt.as_ref().map(|p| p.text.clone()).unwrap_or_default();
+    let input = input(
+        &turns,
+        &result,
+        why.as_deref(),
+        s.limit_bytes(prompt_text.len()).max(MIN_LIMIT),
+    );
     progress.turns = Some(input.turns);
     progress.sent_bytes = Some(input.sent_bytes);
     progress.cut = Some(input.cut.is_cut());
     *progress = std::mem::take(progress).with(Phase::Extracted);
-    let prompt_text = prompt.as_ref().map(|p| p.text.clone()).unwrap_or_default();
     let fp = fingerprint(
         &input.text,
         &prompt_text,
@@ -678,7 +683,7 @@ mod tests {
         assert_eq!(sum["usage"]["reasoning"], 120);
         assert_eq!(sum["input"]["turns"], 2);
         assert_eq!(sum["input"]["cut"], false);
-        assert_eq!(sum["input"]["limit_bytes"], 300_000);
+        assert_eq!(sum["input"]["limit_bytes"], 800_000);
         assert_eq!(sum["input"]["extractor"], EXTRACTOR);
         assert_eq!(sum["prompt"]["contract"], CONTRACT);
         assert_eq!(sum["headings"][0], "About");
