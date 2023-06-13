@@ -2,7 +2,7 @@
 # End-to-end test of harness with the real Claude Code and Codex CLIs.
 #
 # Everything runs on temporary configs: a sandbox config, Logbook and state,
-# hooks passed by `claude --settings` and `codex -c`. Your settings, your
+# hooks passed by `claude --settings` and `codex -c`, a fresh CODEX_HOME. Your settings, your
 # Logbook and your hook trust are not touched. It spends a few cheap model
 # calls (claude-haiku-5-5, gpt-6-luna low).
 #
@@ -34,6 +34,15 @@ effort = "low"
 "$work" = "@E2E://work"
 EOF
 export HARNESS_CONFIG=$sandbox/config.toml HARNESS_STATE=$sandbox/state
+
+# Codex reads hooks and plugins from CODEX_HOME: a fresh one with the user's
+# sign-in only, so no hook of an installed harness runs here and the test
+# sessions stay out of the user's history.
+user_codex=${CODEX_HOME:-$HOME/.codex}
+export CODEX_HOME=$sandbox/codex
+mkdir -p "$CODEX_HOME"
+ln -s "$user_codex/auth.json" "$CODEX_HOME/auth.json"
+printf '[features]\nhooks = true\n' >"$CODEX_HOME/config.toml"
 
 hook() { printf '[{"hooks":[{"type":"command","command":"%s hook %s","timeout":10}]}]' "$bin" "$1"; }
 cat >"$sandbox/claude.json" <<EOF
@@ -93,6 +102,10 @@ grep -q '"why": "wrong answer"' "$cnote" || fail "why"
 grep -q '"marked_by": "human"' "$cnote" || fail "marked_by"
 ok "launcher asks after exit and records why"
 
+# 3b. The session field is the way back.
+grep -q '^session: harness with codex resume ' "$cnote" || fail "codex resume command in session"
+ok "session holds the resume command"
+
 # 4. harness mark and harness wip.
 key=$(basename "$note" .md)
 "$bin" wip | grep -q "${key:0:15}" || fail "wip does not list the claude session"
@@ -114,7 +127,12 @@ if [ -n "${HARNESS_OPENAI_API_KEY:-}" ]; then
   grep -q '^title: .' "$note" || fail "summary title"
   grep -q '^## About$' "$note" || fail "summary sections under the English headings"
   grep -q '^\[\^template\]: \[\[Session v1\]\]$' "$note" || fail "template footnote"
-  ok "summary written through the API"
+  grep -q '"schema": "harness/session@1"' "$note" || fail "schema @2"
+  grep -q '"fingerprint": "sha256:' "$note" || fail "summary fingerprint"
+  grep -q '"reasoning": ' "$note" || fail "summary usage"
+  grep -q '"contract": "session-summary@1"' "$note" || fail "prompt contract"
+  grep -q '^> \[!' "$note" && fail "the pending line stayed in the note"
+  ok "summary written through the API, with what it saw, used and cost"
 else
   echo "skip - summary (no HARNESS_OPENAI_API_KEY)"
 fi
@@ -136,3 +154,20 @@ outer=$(grep -l "\"ref\": \"$key\"" "$stream"/claude-*.md || true)
 launch=$(ls -t "$sandbox/state/launches"/*.json | head -1)
 grep -q "$key" "$launch" && fail "the resumed session became a root of the launch"
 ok "nested --resume is a thread; its note is not touched"
+
+# 7. Resumed through the command in session: the same note, asked again with
+#    its current result as the default; Enter keeps it.
+cat >"$sandbox/keep.exp" <<'EOF'
+set timeout 180
+spawn {*}$argv
+expect "Result \\\[success\\\]"
+send "\r"
+expect eof
+EOF
+resume=$(sed -n 's/^session: //p' "$note")
+case "$resume" in "harness with claude --resume "*) ;; *) fail "session is not a resume command: $resume" ;; esac
+TERM=dumb expect "$sandbox/keep.exp" "$bin" with claude -p --resume "${resume##* }" --setting-sources local \
+  --settings "$sandbox/claude.json" --model claude-haiku-5-5 "Reply AGAIN" >/dev/null
+grep -q '^result: success$' "$note" || fail "the verdict changed on Enter"
+[ "$(ls "$stream"/claude-*.md | wc -l)" -eq 2 ] || fail "the resumed session got a note of its own"
+ok "a session resumed from its note lands in the same note and keeps its verdict"
