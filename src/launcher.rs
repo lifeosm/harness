@@ -48,6 +48,8 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     for m in MARKERS {
         cmd.env_remove(m);
     }
+    // The terminal as it was before the agent touched it.
+    let termios = Termios::save();
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -58,11 +60,9 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     };
     // The agent owns the terminal now; Ctrl-C and Ctrl-\ are its keys.
     let old = ignore_signals();
-    let termios = Termios::save();
     let began = std::time::Instant::now();
     let status = child.wait();
     let ran = began.elapsed();
-    restore_signals(old);
     // An agent that died in raw mode leaves the terminal as it was.
     termios.restore();
     let code = match status {
@@ -70,11 +70,33 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
         Err(_) => 1,
     };
 
+    // From here on the exit code is the agent's, whatever happens to harness.
+    // Ctrl-C stays ignored until harness is done, so an interrupted line
+    // prompt cannot take the agent's exit code away.
+    if let Err(e) = after(&cfg, &token, launch, &cwd, ran, &termios, no_wait) {
+        termios.restore();
+        eprintln!("harness: {e:#}");
+    }
+    restore_signals(old);
+    Ok(code)
+}
+
+/// Asks for the verdicts of the launch's sessions and watches their summaries.
+fn after(
+    cfg: &Config,
+    token: &str,
+    launch: Launch,
+    cwd: &std::path::Path,
+    ran: std::time::Duration,
+    termios: &Termios,
+    no_wait: bool,
+) -> Result<()> {
+    let cfg = cfg.clone();
     let roots = {
         let _g = state::global_lock()?;
-        let mut l = state::load_launch(&token).unwrap_or(launch);
+        let mut l = state::load_launch(token).unwrap_or(launch);
         l.ended_at = Some(state::now());
-        state::save(&state::launch_path(&token), &l)?;
+        state::save(&state::launch_path(token), &l)?;
         l.roots
     };
 
@@ -82,6 +104,11 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     let mut marked = Vec::new();
     let several = roots.len() > 1;
     let mut cancelled = false;
+    // Keys pressed for the agent are not answers; flushed only when a
+    // question follows, so a command typed ahead for the shell survives.
+    if ask && roots.iter().any(|k| store::note_path(&cfg, k).exists()) {
+        termios.flush_input();
+    }
     for key in roots.iter().filter(|k| store::note_path(&cfg, k).exists()) {
         if !ask || cancelled {
             continue;
@@ -95,31 +122,45 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
                     cancelled = true;
                     Ok(None)
                 }
-                Err(e) => {
-                    state::log(&format!("card: {e:#}; asking by line"));
+                Err(f) => {
+                    state::log(&format!("card: {:#}; asking by line", f.error));
                     termios.restore();
-                    ask_result(&cfg, key)
+                    ask_result(&cfg, key, Some(&f.focus), f.why.as_deref())
                 }
             }
         } else {
-            ask_result(&cfg, key)
+            ask_result(&cfg, key, None, None)
         };
         match answer {
             Ok(Some((result, why))) => {
-                let changed = store::mark_if_changed(&cfg, key, &result, why.as_deref())?;
+                // An error on one session leaves the others to be summarized.
+                let changed = match store::mark_if_changed(&cfg, key, &result, why.as_deref()) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("harness: {key}: {e:#}");
+                        continue;
+                    }
+                };
                 for l in card::receipt(&facts, &result, why.as_deref(), changed) {
                     eprintln!("{l}");
                 }
                 if let Ok(n) = store::read(&store::note_path(&cfg, key)) {
-                    eprintln!("{}", store::resume_line(&n, key, &cwd));
+                    eprintln!("{}", store::resume_line(&n, key, cwd));
                 }
                 if changed && result != "wip" {
                     marked.push(key.clone());
-                } else if !changed && store::read(&store::note_path(&cfg, key)).is_ok_and(|n| store::summary_behind(&n))
-                {
-                    // A resumed session keeps its verdict, but its summary is behind.
-                    store::request_summary(&cfg, key)?;
-                    marked.push(key.clone());
+                } else if !changed {
+                    // A resumed session keeps its verdict; its name may be new,
+                    // and its summary behind.
+                    if let Err(e) = store::refresh_title(&cfg, key) {
+                        eprintln!("harness: {key}: {e:#}");
+                    }
+                    if store::read(&store::note_path(&cfg, key)).is_ok_and(|n| store::summary_behind(&n)) {
+                        match store::request_summary(&cfg, key) {
+                            Ok(()) => marked.push(key.clone()),
+                            Err(e) => eprintln!("harness: {key}: {e:#}"),
+                        }
+                    }
                 }
             }
             Ok(None) => {
@@ -133,7 +174,7 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     termios.restore();
     if marked.is_empty() {
         let _ = summary::spawn_background(&marked);
-        return Ok(code);
+        return Ok(());
     }
     let since = progress::now_ms();
     let worker = summary::spawn_background(&marked);
@@ -144,19 +185,19 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
                 ui::fail()
             );
         }
-        return Ok(code);
+        return Ok(());
     }
     if !ask || no_wait || !cfg.summary.wait {
         eprintln!(
             " {} harness: the summary is written in the background and lands in the note",
             ui::mark()
         );
-        return Ok(code);
+        return Ok(());
     }
     let items: Vec<watch::Item> = marked.iter().map(|k| item(&cfg, k)).collect();
     let deadline = std::time::Duration::from_secs(cfg.summary.deadline_seconds);
     watch::watch(&items, worker, since, deadline, cfg.ui.motion() && ui::mode().unicode);
-    Ok(code)
+    Ok(())
 }
 
 /// What the card shows of a session.
@@ -164,12 +205,16 @@ fn facts(cfg: &Config, key: &str, ran: Option<std::time::Duration>) -> card::Fac
     let n = store::read(&store::note_path(cfg, key)).ok();
     let get = |k: &str| n.as_ref().and_then(|n| n.get(k));
     let (agent, id) = store::split_key(key);
-    let name = n
-        .as_ref()
-        .and_then(|n| n.data())
-        .and_then(|d| store::session_name(&d, key));
+    // The title the note will have: the session's name unless the human's.
+    let title = n.as_ref().and_then(|n| {
+        let mut n = n.clone();
+        let mut d = n.data()?;
+        let name = store::session_name(&d, key);
+        store::apply_title(&mut n, &mut d, key, name.as_deref(), None);
+        n.get("title")
+    });
     card::Facts {
-        title: get("title").or(name).unwrap_or_else(|| store::placeholder_title(key)),
+        title: title.unwrap_or_else(|| store::placeholder_title(key)),
         agent: agent.to_string(),
         short_id: id.get(..8).unwrap_or(id).to_string(),
         project: get("project").unwrap_or_default(),
@@ -194,9 +239,19 @@ fn item(cfg: &Config, key: &str) -> watch::Item {
     }
 }
 
-fn ask_result(cfg: &Config, key: &str) -> Result<Option<(String, Option<String>)>> {
+/// The line prompt. `focus` and `draft`: what the card had chosen and typed
+/// when it gave up, so falling back loses nothing.
+fn ask_result(
+    cfg: &Config,
+    key: &str,
+    focus: Option<&str>,
+    draft: Option<&str>,
+) -> Result<Option<(String, Option<String>)>> {
     let n = store::read(&store::note_path(cfg, key))?;
-    let current = n.get("result").unwrap_or_else(|| "wip".into());
+    let current = focus
+        .map(String::from)
+        .or_else(|| n.get("result"))
+        .unwrap_or_else(|| "wip".into());
     let title = n.get("title").unwrap_or_else(|| store::placeholder_title(key));
     let project = n.get("project").unwrap_or_default();
     let mut err = std::io::stderr();
@@ -214,9 +269,17 @@ fn ask_result(cfg: &Config, key: &str) -> Result<Option<(String, Option<String>)
         };
         let mut why = None;
         if result == "failure" {
-            write!(err, "Why (optional): ")?;
+            match draft {
+                Some("") => write!(err, "Why (optional, Enter leaves it empty): ")?,
+                Some(d) => write!(err, "Why (optional, Enter keeps “{}”): ", ui::clean(d))?,
+                None => write!(err, "Why (optional): ")?,
+            }
             err.flush()?;
             why = read_line()?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            if why.is_none() {
+                // The card's draft, an emptied one included.
+                why = draft.map(|d| d.trim().to_string());
+            }
         }
         return Ok(Some((result, why)));
     }
@@ -254,6 +317,14 @@ impl Termios {
         if let Some(t) = &self.0 {
             // SAFETY: the modes tcgetattr returned for the same descriptor.
             unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, t) };
+        }
+    }
+
+    /// Drops what was typed but not read yet.
+    fn flush_input(&self) {
+        if self.0.is_some() {
+            // SAFETY: tcflush on stdin, a terminal.
+            unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
         }
     }
 }

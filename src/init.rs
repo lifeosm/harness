@@ -130,8 +130,9 @@ pub fn propose(home: &Path, fetch: &Path) -> Proposal {
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok());
     let mut roots: Vec<(PathBuf, String)> = Vec::new();
     if let Some(w) = &workspace {
-        let root = w["workspace"].get("root").and_then(|v| v.as_str()).map(expand);
-        let layout = w["workspace"].get("path").and_then(|v| v.as_str()).unwrap_or("");
+        let ws = w.get("workspace");
+        let root = ws.and_then(|t| t.get("root")).and_then(|v| v.as_str()).map(expand);
+        let layout = ws.and_then(|t| t.get("path")).and_then(|v| v.as_str()).unwrap_or("");
         if let Some(root) = root
             && !layout.is_empty()
         {
@@ -259,7 +260,8 @@ fn update_config(path: &Path, proposal: &Proposal, yes: bool) -> Result<()> {
         want.aliases.remove(k);
     }
     let got = toml::from_str::<Config>(&new).context("the edited config does not parse")?;
-    if got.projects != want.projects || got.aliases != want.aliases {
+    // Everything else must read exactly as before.
+    if serde_json::to_value(&got)? != serde_json::to_value(&want)? {
         bail!("the config could not be edited safely; add the lines above by hand");
     }
     let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S");
@@ -301,10 +303,12 @@ pub fn edit_config(text: &str, add: &Proposal, drop: &[(String, String)]) -> Res
     let mut placed = false;
     for line in text.split_inclusive('\n') {
         let t = line.trim();
-        if t.starts_with('[') {
-            section = t.to_string();
+        // A table header, without the comment it may carry.
+        let head = t.split('#').next().unwrap_or("").trim();
+        if head.starts_with('[') {
+            section = head.replace(' ', "");
         }
-        if t == "[aliases]" && !placed {
+        if section == "[aliases]" && head.starts_with('[') && !placed {
             out.push_str(&rules);
             out.push_str(line);
             out.push_str(&aliases);
@@ -634,6 +638,14 @@ path = "~/Development/contrib/golang/tools"
         assert_eq!(p.aliases["~/Development"], "@Development");
         assert_eq!(p.aliases["~/.dotfiles"], "@dotfiles");
         assert_eq!(p.aliases.len(), 2);
+        // A fetch.toml without a workspace is no layout, not a crash.
+        std::fs::write(&fetch, "[[repos]]\npath = \"~/x\"\n").unwrap();
+        assert_eq!(
+            propose(home, &fetch).rules[0].path,
+            "~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}"
+        );
+        std::fs::write(&fetch, "").unwrap();
+        let _ = propose(home, &fetch);
         // Without fetch.toml, the folders say the same.
         let p2 = propose(home, &home.join("none.toml"));
         assert_eq!(p2.rules[0], p.rules[0]);
@@ -659,6 +671,12 @@ path = "~/Development/contrib/golang/tools"
         assert!(new.contains("# Directory = project.\n[[projects]]"));
         assert!(new.contains("# \"~/old\" = \"@old\""), "comments stay");
         assert!(new.starts_with("memory = \"~/L\"\n"));
+        // A header with a comment, as in README.
+        let text = "[aliases]   # one directory each\n\"~/.dotfiles\" = \"@dotfiles\"\n";
+        let new = edit_config(text, &add, &[]).unwrap();
+        let cfg: Config = toml::from_str(&new).unwrap();
+        assert_eq!(cfg.aliases.len(), 2);
+        assert_eq!(new.matches("[aliases]").count(), 1);
     }
 
     #[test]

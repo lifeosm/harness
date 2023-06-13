@@ -163,12 +163,21 @@ pub fn now() -> String {
     chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
 }
 
-/// Removes launch records that ended more than a week ago.
+/// Removes launch records and summary states older than a week. Lock files
+/// stay: removing one a worker holds would let a second worker in.
 pub fn prune_launches() {
-    let dir = paths::state_dir().join("launches");
-    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    let state = paths::state_dir();
+    prune(&state.join("launches"), |_| true);
+    prune(&state.join("summaries"), |_| true);
+}
+
+fn prune(dir: &Path, pick: impl Fn(&str) -> bool) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
     let week = Duration::from_secs(7 * 24 * 3600);
     for e in entries.flatten() {
+        if !e.file_type().is_ok_and(|t| t.is_file()) || !pick(&e.file_name().to_string_lossy()) {
+            continue;
+        }
         let old = e
             .metadata()
             .and_then(|m| m.modified())

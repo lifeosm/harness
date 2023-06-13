@@ -23,6 +23,13 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
   with `HARNESS_OPENAI_API_KEY` set it also checks the summary.
 - A hook must stay silent and fast and always exit 0: it runs in every
   session of the user, tracked or not.
+- The verdict card and the summary watch are pure state and view
+  (`card::Card::update`/`view`, `watch::render`), tested with snapshots
+  without a terminal. `tests/e2e.sh` asks by line under `TERM=dumb`; the
+  card itself is checked by hand in a real terminal, as the release issue
+  lists.
+- After the agent exits, the exit code is the agent's whatever harness
+  does, and the terminal is left as the agent found it.
 
 ## The site
 

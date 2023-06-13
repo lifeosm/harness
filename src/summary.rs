@@ -24,6 +24,11 @@ pub const CONTRACT: &str = "session-summary@1";
 /// How the dialogue is taken from the transcript and cut to the limit:
 /// `@2` cuts by turns and keeps the human's words whole.
 pub const EXTRACTOR: &str = "dialogue@2";
+/// The least `limit_bytes` harness honours: below it a summary has nothing to read.
+const MIN_LIMIT: usize = 4096;
+/// The outcome of a request whose verdict or reason changed meanwhile.
+const SUPERSEDED: &str = "superseded by a newer request";
+const QUEUED: &str = "the verdict kept changing; the next launch writes the summary.";
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Sections {
@@ -182,7 +187,9 @@ pub fn pending(cfg: &Config) -> Vec<String> {
         .filter(|(_, n)| matches!(n.get("result").as_deref(), Some("success" | "failure")))
         .filter(|(_, n)| {
             let s = n.data().map(|d| d["summary"].clone()).unwrap_or(Value::Null);
-            s.is_null() || s["status"] == "failed" || s["status"] == "pending"
+            // A failure that another attempt cannot fix waits for a new
+            // verdict or an explicit `harness summarize <id>`.
+            s.is_null() || s["status"] == "pending" || (s["status"] == "failed" && s["transient"] != false)
         })
         .map(|(k, _)| k)
         .collect()
@@ -264,7 +271,20 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
         return Ok("already running".into());
     };
     let mut progress = Progress::start(key);
-    let outcome = run(cfg, key, force, &mut progress);
+    // One deadline for the whole job, reruns included.
+    let started = Instant::now();
+    // A newer request made while the model was writing supersedes this one:
+    // the worker that holds the lock runs it again, at most a few times.
+    let mut outcome = run(cfg, key, force, &mut progress, started);
+    for _ in 0..3 {
+        if !outcome.as_ref().is_ok_and(|m| m == SUPERSEDED) {
+            break;
+        }
+        outcome = run(cfg, key, force, &mut progress, started);
+    }
+    if outcome.as_ref().is_ok_and(|m| m == SUPERSEDED) {
+        outcome = queue(cfg, key);
+    }
     match &outcome {
         Ok(m) if m.starts_with("failed") => progress.message = Some(m.clone()),
         Ok(m) => progress.message = Some(m.clone()),
@@ -275,8 +295,17 @@ pub fn summarize(cfg: &Config, key: &str, force: bool) -> Result<String> {
     outcome
 }
 
-fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<String> {
-    let started = Instant::now();
+/// Leaves a request that kept changing to the next launch, and says so.
+fn queue(cfg: &Config, key: &str) -> Result<String> {
+    let _g = state::global_lock()?;
+    let path = store::note_path(cfg, key);
+    let mut n = store::read(&path)?;
+    n.set_notice(Some(("info", QUEUED)));
+    store::write(&path, &n)?;
+    Ok(format!("queued: {QUEUED}"))
+}
+
+fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress, started: Instant) -> Result<String> {
     let path = store::note_path(cfg, key);
     let n = store::read(&path)?;
     let result = n.get("result").unwrap_or_default();
@@ -303,6 +332,8 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
         Ok(p) => json!({"source": p.source, "sha256": p.sha256(), "contract": CONTRACT}),
         Err(_) => json!({"contract": CONTRACT}),
     };
+    let summary_prompt = prompt_meta.clone();
+    let attempted = json!({"provider": s.provider, "model": s.model(), "effort": effort, "headings": tpl.headings});
     let mut summary = json!({
         "provider": s.provider,
         "model": s.model(),
@@ -319,7 +350,10 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
         Some(t) if t.exists() => transcript::dialogue(&agent, t),
         _ => vec![],
     };
-    let input = input(&turns, &result, data["why"].as_str(), s.limit_bytes);
+    let why = data["why"].as_str().map(String::from);
+    // The request this run answers; a newer one makes its answer stale.
+    let request = data["requests"].clone();
+    let input = input(&turns, &result, why.as_deref(), s.limit_bytes.max(MIN_LIMIT));
     progress.turns = Some(input.turns);
     progress.sent_bytes = Some(input.sent_bytes);
     progress.cut = Some(input.cut.is_cut());
@@ -334,18 +368,46 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
         &effort,
     );
     if !force && prompt.is_ok() {
-        let same = match prev["fingerprint"].as_str() {
-            Some(old) => old == fp && matches!(prev["status"].as_str(), Some("done" | "pending")),
-            None => false,
-        };
+        // unknown, so a request for it is made once.
+        let same = prev["fingerprint"].as_str() == Some(fp.as_str());
         if same {
-            if prev["status"] == "pending" || n.notice().is_some() {
-                let _g = state::global_lock()?;
-                let mut n = store::read(&path)?;
-                let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
+            let name = store::session_name(&data, key);
+            let _g = state::global_lock()?;
+            let mut n = store::read(&path)?;
+            let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
+            let mut changed = false;
+            // The summary the note shows matches the request: done again,
+            // whatever a pending mark or a failed retry said meanwhile.
+            let st = data["summary"]["status"].clone();
+            let current = n.get("result").as_deref() == Some(result.as_str())
+                && data["why"].as_str().map(String::from) == why
+                && data["requests"] == request;
+            if !current {
+                return Ok(SUPERSEDED.into());
+            }
+            if st == "pending" || st == "failed" {
+                if let Some(o) = data["summary"].as_object_mut() {
+                    for k in ["error", "transient", "failed"] {
+                        o.shift_remove(k);
+                    }
+                }
                 data["summary"]["status"] = json!("done");
-                n.set_data(&data);
+                changed = true;
+            }
+            if data["summary"]["status"] == "done" && n.notice().is_some() {
                 n.set_notice(None);
+                changed = true;
+            }
+            // A rename needs no new summary, only the title.
+            changed |= store::apply_title(&mut n, &mut data, key, name.as_deref(), None);
+            // Records the agent added without new dialogue: the summary
+            // still stands for this transcript.
+            if size.is_some() && data["summary"]["transcript_bytes"].as_u64() != size {
+                data["summary"]["transcript_bytes"] = json!(size);
+                changed = true;
+            }
+            if changed {
+                n.set_data(&data);
                 store::write(&path, &n)?;
             }
             return Ok("up to date".into());
@@ -406,30 +468,42 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
     })();
 
     *progress = std::mem::take(progress).with(Phase::Writing);
+    // Transcripts are read before the lock, which hooks wait for.
+    let name = store::session_name(&data, key);
     let _g = state::global_lock()?;
     let mut n = store::read(&path)?;
     let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
+    let now_why = data["why"].as_str().map(String::from);
+    // `force` redoes a summary, but never over a newer request.
+    if n.get("result").unwrap_or_default() != result || now_why != why || data["requests"] != request {
+        return Ok(SUPERSEDED.into());
+    }
     let prev = data["summary"].clone();
     let prev_sections = prev["sections"].as_str().map(String::from);
+    // What this request saw, used and took.
+    let mut facts = serde_json::Map::new();
     if !turns.is_empty() {
-        summary["input"] = input.record();
+        facts.insert("input".into(), input.record());
     }
     if !usage.is_null() {
         progress.input_tokens = usage["input"].as_u64();
         progress.output_tokens = usage["output"].as_u64();
-        summary["usage"] = usage;
+        facts.insert("usage".into(), usage);
     }
     if attempts > 0 {
         progress.duration_ms = Some(duration_ms);
-        summary["duration_ms"] = json!(duration_ms);
-        summary["attempts"] = json!(attempts);
+        facts.insert("duration_ms".into(), json!(duration_ms));
+        facts.insert("attempts".into(), json!(attempts));
     }
     if let Some(ms) = server_ms {
-        summary["server_ms"] = json!(ms);
+        facts.insert("server_ms".into(), json!(ms));
     }
-    summary["at"] = json!(state::now());
+    facts.insert("at".into(), json!(state::now()));
     let message = match outcome {
         Ok(sec) => {
+            for (k, v) in facts {
+                summary[k.as_str()] = v;
+            }
             let body = render(&sec, &tpl.headings);
             let current = n.sections();
             let ours = prev_sections.as_deref().is_some_and(|h| h == sha(&current));
@@ -441,7 +515,6 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
                 summary["sections"] = json!(prev_sections);
                 "done; sections were edited by hand and kept".to_string()
             };
-            let name = store::session_name(&data, key);
             let model_title = Some(sec.title.as_str()).filter(|t| !t.is_empty());
             store::apply_title(&mut n, &mut data, key, name.as_deref(), model_title);
             n.set_notice(None);
@@ -452,12 +525,22 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress) -> Result<
         }
         Err(e) => {
             let error = provider::short(&format!("{e:#}"));
+            let transient = e.downcast_ref::<Transient>().is_some() || error.starts_with("no answer within");
             n.set_notice(Some(("warning", &store::failed_notice(key, &error))));
+            // The record of the summary the note still shows is kept; the
+            // failed request goes beside it.
+            if ["fingerprint", "sections"].iter().any(|k| prev.get(k).is_some()) {
+                summary = prev.clone();
+            }
+            for k in ["provider", "model", "effort", "headings"] {
+                facts.insert(k.into(), attempted[k].clone());
+            }
+            facts.insert("prompt".into(), summary_prompt.clone());
+            facts.insert("error".into(), json!(error));
             summary["status"] = json!("failed");
             summary["error"] = json!(error);
-            if let Some(h) = prev_sections {
-                summary["sections"] = json!(h);
-            }
+            summary["transient"] = json!(transient);
+            summary["failed"] = Value::Object(facts);
             format!("failed: {e:#}")
         }
     };
@@ -618,12 +701,105 @@ mod tests {
         let d = store::read(&store::note_path(&cfg, &key)).unwrap().data().unwrap();
         assert_eq!(d["summary"]["status"], "failed");
         assert_eq!(
-            d["summary"]["usage"]["input"], 5,
+            d["summary"]["failed"]["usage"]["input"], 5,
             "a failed answer still records its usage"
+        );
+        assert_eq!(
+            d["summary"]["fingerprint"], sum["fingerprint"],
+            "the record of the last summary stays"
+        );
+        assert_eq!(d["summary"]["usage"], sum["usage"]);
+        assert_eq!(d["summary"]["transient"], false);
+        assert!(
+            pending(&cfg).is_empty(),
+            "a failure another attempt cannot fix is not retried by itself"
         );
         assert_eq!(
             d["summary"]["sections"], sum["sections"],
             "the hash of the sections survives a failure"
         );
+    }
+
+    #[test]
+    fn a_verdict_changed_meanwhile_is_summarized_again() {
+        use crate::testkit::{self, Canned};
+        let _env = testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = testkit::config(dir.path());
+        let key = testkit::note(
+            &cfg,
+            dir.path(),
+            "cccc0000-1111-2222-3333-444444444444",
+            &[&testkit::turn("user", "Hi"), &testkit::turn("assistant", "Hello")],
+        );
+        store::mark(&cfg, &key, "success", None).unwrap();
+        let (c2, k2) = (cfg.clone(), key.clone());
+        let mut first = Canned::ok(&testkit::openai_answer(&sections_json()), &[]);
+        first.meanwhile = Some(Box::new(move || {
+            store::mark(&c2, &k2, "failure", Some("it broke")).unwrap()
+        }));
+        let (base, seen) = testkit::serve(vec![first, Canned::ok(&testkit::openai_answer(&sections_json()), &[])]);
+        testkit::base_url("openai", &base);
+        assert_eq!(summarize(&cfg, &key, false).unwrap(), "done");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[1].contains("Verdict of the human: failure. Why: it broke"));
+        let d = store::read(&store::note_path(&cfg, &key)).unwrap().data().unwrap();
+        assert_eq!(d["summary"]["status"], "done");
+    }
+
+    #[test]
+    fn a_newer_request_with_the_same_verdict_is_not_consumed() {
+        use crate::testkit::{self, Canned};
+        let _env = testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = testkit::config(dir.path());
+        let key = testkit::note(
+            &cfg,
+            dir.path(),
+            "ffff0000-1111-2222-3333-444444444444",
+            &[&testkit::turn("user", "Hi"), &testkit::turn("assistant", "Hello")],
+        );
+        store::mark(&cfg, &key, "success", None).unwrap();
+        let (c2, k2) = (cfg.clone(), key.clone());
+        let mut first = Canned::ok(&testkit::openai_answer(&sections_json()), &[]);
+        // The session was resumed meanwhile and its verdict kept.
+        first.meanwhile = Some(Box::new(move || store::request_summary(&c2, &k2).unwrap()));
+        let (base, seen) = testkit::serve(vec![first, Canned::ok(&testkit::openai_answer(&sections_json()), &[])]);
+        testkit::base_url("openai", &base);
+        assert_eq!(summarize(&cfg, &key, false).unwrap(), "done");
+        assert_eq!(seen.lock().unwrap().len(), 2, "the newer request was answered too");
+    }
+
+    #[test]
+    fn force_never_writes_over_a_newer_request_even_after_wip() {
+        use crate::testkit::{self, Canned};
+        let _env = testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = testkit::config(dir.path());
+        let key = testkit::note(
+            &cfg,
+            dir.path(),
+            "abab0000-1111-2222-3333-444444444444",
+            &[&testkit::turn("user", "Hi"), &testkit::turn("assistant", "Hello")],
+        );
+        store::mark(&cfg, &key, "success", None).unwrap();
+        let (c2, k2) = (cfg.clone(), key.clone());
+        let mut first = Canned::ok(&testkit::openai_answer(&sections_json()), &[]);
+        // wip cancels the request, then the same verdict asks again.
+        first.meanwhile = Some(Box::new(move || {
+            store::mark(&c2, &k2, "wip", None).unwrap();
+            store::mark(&c2, &k2, "success", None).unwrap();
+        }));
+        let (base, seen) = testkit::serve(vec![first, Canned::ok(&testkit::openai_answer(&sections_json()), &[])]);
+        testkit::base_url("openai", &base);
+        assert_eq!(summarize(&cfg, &key, true).unwrap(), "done");
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            2,
+            "the forced run answered the newer request too"
+        );
+        let d = store::read(&store::note_path(&cfg, &key)).unwrap().data().unwrap();
+        assert_eq!(d["requests"], 2);
     }
 }

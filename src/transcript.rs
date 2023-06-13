@@ -198,6 +198,8 @@ pub struct Cut {
     pub truncated: usize,
     /// The bytes taken out.
     pub bytes: usize,
+    /// Whether the text shows where it was cut.
+    pub marked: bool,
 }
 
 impl Cut {
@@ -220,8 +222,13 @@ impl Cut {
         if self.truncated > 0 {
             parts.push(format!("{} turns too long for the limit cut", self.truncated));
         }
+        let where_ = if self.marked {
+            "; marks like [… …] show where"
+        } else {
+            ""
+        };
         Some(format!(
-            "The transcript was cut to fit: {}, {} bytes in all; marks like [… …] show where.",
+            "The transcript was cut to fit: {}, {} bytes in all{where_}.",
             parts.join(", "),
             self.bytes
         ))
@@ -255,6 +262,23 @@ fn ends(text: &str, keep: usize) -> (String, usize) {
     )
 }
 
+/// `text` in at most `max` bytes: its beginning and end around a mark,
+/// or, when even the mark does not fit, its beginning alone.
+fn ends_within(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mark = |gone: usize| format!("\n[… {gone} bytes shortened …]\n");
+    let room = max.saturating_sub(mark(text.len()).len());
+    if room < 2 {
+        return text[..floor_char(text, max)].to_string();
+    }
+    let a = floor_char(text, room / 2);
+    let b = ceil_char(text, text.len() - (room - room / 2));
+    let b = b.max(a);
+    format!("{}{}{}", &text[..a], mark(b - a), &text[b..])
+}
+
 /// The dialogue cut to `limit` bytes by turns. Every human turn is kept
 /// whole; long assistant turns are shortened to their ends, oldest first;
 /// then assistant turns are removed from the middle out. Only when the
@@ -262,20 +286,15 @@ fn ends(text: &str, keep: usize) -> (String, usize) {
 /// each keeping its role.
 pub fn cut(turns: &[(String, String)], limit: usize) -> Cut {
     let mut kept: Vec<Option<String>> = turns.iter().map(|(r, t)| Some(block(r, t))).collect();
-    let len = |k: &Option<String>| k.as_ref().map_or(0, String::len);
-    let whole: usize = kept.iter().map(len).sum();
-    let mut total = whole;
+    let mut removed = vec![false; turns.len()];
+    let whole: usize = kept.iter().flatten().map(String::len).sum();
     let mut c = Cut::default();
-    let replace = |kept: &mut Vec<Option<String>>, total: &mut usize, i: usize, new: Option<String>| {
-        *total -= len(&kept[i]);
-        *total += len(&new);
-        kept[i] = new;
-    };
     if whole <= limit {
         c.text = kept.into_iter().flatten().collect();
         return c;
     }
     // 1. Long assistant turns, oldest first.
+    let mut total = whole;
     for (i, (role, text)) in turns.iter().enumerate() {
         if total <= limit {
             break;
@@ -285,27 +304,181 @@ pub fn cut(turns: &[(String, String)], limit: usize) -> Cut {
         }
         let (short, gone) = ends(text, KEEP);
         if gone > 0 {
-            replace(&mut kept, &mut total, i, Some(block(role, &short)));
+            let b = block(role, &short);
+            total = total - kept[i].as_ref().map_or(0, String::len) + b.len();
+            kept[i] = Some(b);
             c.shortened += 1;
         }
     }
-    // 2. Whole assistant turns, from the middle out.
-    let mid = turns.len() / 2;
-    let mut order: Vec<usize> = (0..turns.len()).filter(|&i| turns[i].0 == "assistant").collect();
-    order.sort_by_key(|&i| (i.abs_diff(mid), i));
-    let mut removed = vec![false; turns.len()];
-    for i in order {
-        if total <= limit {
+    // 2. Whole assistant turns, from the middle out, the marks counted. A
+    //    dialogue of one message keeps it, to be cut below.
+    let sizes: Vec<usize> = turns.iter().map(|(r, t)| block(r, t).len()).collect();
+    // The marks shrink before any human word goes: full, short, none (the
+    // note before the transcript still says that it was cut).
+    let fits = |kept: &[Option<String>], removed: &[bool]| {
+        [Marks::Full, Marks::Short, Marks::None]
+            .into_iter()
+            .find(|m| size(&sizes, kept, removed, *m) <= limit)
+    };
+    let mut marks = Marks::Full;
+    if total > limit && turns.len() > 1 {
+        let mid = turns.len() / 2;
+        let mut order: Vec<usize> = (0..turns.len()).filter(|&i| turns[i].0 == "assistant").collect();
+        order.sort_by_key(|&i| (i.abs_diff(mid), i));
+        for i in order {
+            if fits(&kept, &removed).is_some() {
+                break;
+            }
+            kept[i] = None;
+            removed[i] = true;
+            c.removed += 1;
+        }
+        marks = fits(&kept, &removed).unwrap_or(Marks::None);
+    }
+    // 3. Turns that do not fit even so: the longest first, to their ends,
+    //    each step strictly shorter.
+    let mut shared = false;
+    loop {
+        let size = size(&sizes, &kept, &removed, marks);
+        if size <= limit {
             break;
         }
-        replace(&mut kept, &mut total, i, None);
-        removed[i] = true;
-        c.removed += 1;
+        // The longest turn not yet down to its two ends; when all are, the
+        // longest of them. The oldest goes first among equals.
+        let floor = |i: usize| block(&turns[i].0, "").len() + 2 * KEEP + 48;
+        let longest = |down: bool| {
+            kept.iter()
+                .enumerate()
+                .filter_map(|(i, k)| k.as_ref().map(|s| (i, s.len())))
+                .filter(|(i, l)| down || *l > floor(*i))
+                .min_by_key(|(i, l)| (std::cmp::Reverse(*l), *i))
+        };
+        let (pick, down) = match longest(false) {
+            Some(p) => (p, false),
+            None => match longest(true) {
+                Some(p) => (p, true),
+                None => break,
+            },
+        };
+        if down && !shared {
+            // Every turn is down to its ends and still too long: each gives
+            // its share, so every one keeps a beginning and an end.
+            shared = true;
+            let total: usize = kept.iter().flatten().map(String::len).sum();
+            let budget = limit.saturating_sub(size - total);
+            // One ceiling for all: shorter turns stay whole, longer ones are
+            // cut to it, and together they fit the budget.
+            let mut lens: Vec<usize> = kept.iter().flatten().map(String::len).collect();
+            lens.sort_unstable();
+            let mut ceiling = 0;
+            let mut left = budget;
+            for (k, l) in lens.iter().enumerate() {
+                let rest = lens.len() - k;
+                if l * rest <= left {
+                    left -= l;
+                    ceiling = *l;
+                } else {
+                    ceiling = left / rest;
+                    break;
+                }
+            }
+            for j in 0..kept.len() {
+                let Some(cur) = kept[j].as_ref().map(String::len) else {
+                    continue;
+                };
+                let target = ceiling;
+                let (role, text) = (&turns[j].0, &turns[j].1);
+                let b = block(role, &ends_within(text, target.saturating_sub(block(role, "").len())));
+                if b.len() < cur {
+                    kept[j] = Some(b);
+                    c.truncated += 1;
+                }
+            }
+            continue;
+        }
+        let (i, cur) = pick;
+        let (role, text) = (&turns[i].0, &turns[i].1);
+        // The overflow comes out of the longest turn, but no turn goes below
+        // its two ends while another still can give.
+        let mut want = cur.saturating_sub(size - limit);
+        if !down {
+            want = want.max(floor(i));
+        }
+        let short = ends_within(text, want.saturating_sub(block(role, "").len()));
+        let b = block(role, &short);
+        if b.len() >= cur {
+            break;
+        }
+        kept[i] = Some(b);
+        c.truncated += 1;
     }
-    // A mark in place of each run of removed turns.
+    let mut text = assemble(turns, &kept, &removed, marks);
+    if text.len() > limit {
+        // The last resort: a hard cut, on a character boundary.
+        text.truncate(floor_char(&text, limit));
+        c.truncated += 1;
+    }
+    c.bytes = whole.saturating_sub(text.len());
+    c.marked = marks != Marks::None || c.shortened + c.truncated > 0;
+    c.text = text;
+    c
+}
+
+/// The length of `assemble`, without building it.
+/// How removed turns are marked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Marks {
+    /// `[… 4 assistant turns removed, 12345 bytes …]`
+    Full,
+    /// `[…]`
+    Short,
+    None,
+}
+
+fn size(sizes: &[usize], kept: &[Option<String>], removed: &[bool], marks: Marks) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < sizes.len() {
+        if !removed[i] {
+            n += kept[i].as_ref().map_or(0, String::len);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut bytes = 0;
+        while i < sizes.len() && removed[i] {
+            bytes += sizes[i];
+            i += 1;
+        }
+        n += mark(i - start, bytes, marks).len();
+    }
+    n
+}
+
+fn mark(n: usize, bytes: usize, marks: Marks) -> String {
+    match marks {
+        Marks::Short => return "[…]\n\n".into(),
+        Marks::None => return String::new(),
+        Marks::Full => {}
+    }
+    let what = if n == 1 {
+        "1 assistant turn".to_string()
+    } else {
+        format!("{n} assistant turns")
+    };
+    format!("[… {what} removed, {bytes} bytes …]\n\n")
+}
+
+/// The kept turns with a mark in place of each run of removed ones: what
+/// was removed, `[…]`, or nothing, as `marks` says.
+fn assemble(turns: &[(String, String)], kept: &[Option<String>], removed: &[bool], marks: Marks) -> String {
+    let mut out = String::new();
     let mut i = 0;
     while i < turns.len() {
         if !removed[i] {
+            if let Some(k) = &kept[i] {
+                out.push_str(k);
+            }
             i += 1;
             continue;
         }
@@ -315,48 +488,9 @@ pub fn cut(turns: &[(String, String)], limit: usize) -> Cut {
             bytes += block(&turns[i].0, &turns[i].1).len();
             i += 1;
         }
-        let n = i - start;
-        let what = if n == 1 {
-            "1 assistant turn".to_string()
-        } else {
-            format!("{n} assistant turns")
-        };
-        replace(
-            &mut kept,
-            &mut total,
-            start,
-            Some(format!("[… {what} removed, {bytes} bytes …]\n\n")),
-        );
+        out.push_str(&mark(i - start, bytes, marks));
     }
-    // 3. Turns that do not fit even so: the longest first, to their ends.
-    while total > limit {
-        let Some((i, l)) = kept
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !removed[*i])
-            .map(|(i, k)| (i, len(k)))
-            .max_by_key(|(_, l)| *l)
-        else {
-            break;
-        };
-        let text = &turns[i].1;
-        let keep = l.saturating_sub(total - limit + 128) / 2;
-        let (short, gone) = ends(text, keep.min(text.len() / 2));
-        if gone == 0 {
-            break;
-        }
-        replace(&mut kept, &mut total, i, Some(block(&turns[i].0, &short)));
-        c.truncated += 1;
-    }
-    let mut text: String = kept.into_iter().flatten().collect();
-    if text.len() > limit {
-        // The last resort: a hard cut, on a character boundary.
-        text.truncate(floor_char(&text, limit));
-        c.truncated += 1;
-    }
-    c.bytes = whole.saturating_sub(text.len());
-    c.text = text;
-    c
+    out
 }
 
 fn floor_char(s: &str, mut i: usize) -> usize {
@@ -509,6 +643,97 @@ mod tests {
             c.text.contains("[assistant]\n0: "),
             "the oldest assistant turn is kept, shortened"
         );
+    }
+
+    #[test]
+    fn every_limit_ends_and_is_respected() {
+        let shapes = [
+            vec![t("user", &"x".repeat(1000))],
+            vec![t("assistant", &"ответ 🦀 ".repeat(500))],
+            vec![
+                t("user", &"a".repeat(100)),
+                t("assistant", &"b".repeat(100)),
+                t("user", &"c".repeat(100)),
+            ],
+            vec![
+                t("user", "short"),
+                t("assistant", &"d".repeat(5000)),
+                t("user", "also short"),
+            ],
+        ];
+        for turns in &shapes {
+            for limit in [0, 1, 7, 20, 41, 64, 218, 300, 1000, 2600, 4000] {
+                let c = cut(turns, limit);
+                assert!(c.text.len() <= limit, "{limit}: {}", c.text.len());
+                assert!(std::str::from_utf8(c.text.as_bytes()).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn human_turns_that_fit_are_not_pushed_out_by_marks() {
+        let turns = vec![
+            t("user", &"a".repeat(100)),
+            t("assistant", &"b".repeat(100)),
+            t("user", &"c".repeat(100)),
+        ];
+        let humans = block("user", &"a".repeat(100)).len() * 2;
+        let c = cut(&turns, humans + 7);
+        assert!(
+            c.text.contains(&"a".repeat(100)) && c.text.contains(&"c".repeat(100)),
+            "{}",
+            c.text
+        );
+        assert_eq!(c.removed, 1);
+        assert_eq!(c.truncated, 0);
+    }
+
+    #[test]
+    fn a_small_overflow_shortens_the_middle_not_the_newest_words() {
+        let turns = vec![
+            t("user", &format!("{}END", "q".repeat(500))),
+            t("user", &format!("{}END", "w".repeat(500))),
+        ];
+        let whole = as_text(&turns).len();
+        let c = cut(&turns, whole - 10);
+        assert!(c.text.len() <= whole - 10);
+        assert!(c.text.trim_end().ends_with("END"), "{}", &c.text[c.text.len() - 40..]);
+        assert!(c.text.contains("bytes shortened"));
+    }
+
+    #[test]
+    fn a_large_overflow_shortens_every_long_turn_before_emptying_one() {
+        let sizes = [3068, 246, 1503, 3329];
+        let turns: Vec<_> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| t("user", &format!("START{i} {} END{i}", "x".repeat(*n))))
+            .collect();
+        let c = cut(&turns, 4096);
+        assert!(c.text.len() <= 4096);
+        for i in 0..4 {
+            assert!(c.text.contains(&format!("START{i} ")), "turn {i} keeps its beginning");
+            assert!(c.text.contains(&format!(" END{i}")), "turn {i} keeps its end");
+        }
+    }
+
+    #[test]
+    fn marks_never_push_out_human_words_that_fit() {
+        let h = "h".repeat(2039);
+        let turns = vec![t("user", &h), t("assistant", "a reply"), t("user", &h)];
+        let humans = 2 * block("user", &h).len();
+        assert_eq!(humans, 4096);
+        let c = cut(&turns, humans);
+        assert_eq!(c.text.matches(&h).count(), 2, "both human turns whole");
+        assert_eq!(c.truncated, 0);
+    }
+
+    #[test]
+    fn a_single_assistant_message_is_cut_not_removed() {
+        let turns = vec![t("assistant", &"word ".repeat(2000))];
+        let c = cut(&turns, 1500);
+        assert!(c.text.starts_with("[assistant]\nword"));
+        assert_eq!(c.removed, 0);
     }
 
     #[test]

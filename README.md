@@ -78,6 +78,7 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 | `transcript` | The transcript, read and never rewritten |
 | `started_at`, `marked_at`, `marked_by`, `why` | When the session started and was marked, by whom, and the reason of a failure |
 | `summary` | How the summary was made, below; `null` before the first one |
+| `requests` | How many summaries were asked for; a worker writes only the answer to the latest |
 
 `summary`:
 
@@ -89,8 +90,9 @@ v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 | `input` | What the model was given: the `extractor`, the dialogue's `turns`, its size before the cut (`dialogue_bytes`) and as sent (`sent_bytes`), the `limit_bytes`, whether it was `cut`, and if so how many turns were `shortened`, `removed` and `truncated`; the verdict and the reason go before it |
 | `usage` | Tokens: `input` (cached ones included), `cached`, `cache_write`, `output` (reasoning included), `reasoning`, and the provider's `raw` object; a counter the provider did not return is absent |
 | `duration_ms`, `attempts` | The time harness waited for the provider, over all attempts, and their number |
-| `server_ms` | The provider's own processing time of the last attempt, from its response header; OpenAI and Anthropic do not say their headers measure the same span, so compare it within one provider |
-| `at`, `status`, `error` | When it ended, `done` or `failed`, and why it failed |
+| `server_ms` | The provider's own processing time of the attempt that answered, from its response header; OpenAI and Anthropic do not say their headers measure the same span, so compare it within one provider |
+| `at`, `status` | When it ended; `pending` while one is due, `done`, or `failed` |
+| `error`, `transient`, `failed` | Why the last request failed, whether another attempt may fix it (only those are retried by themselves; `harness summarize <id>` retries any), and that request's own `input`, `usage`, times and `prompt`; the fields above stay those of the summary the note shows |
 | `sections` | The `sha256` of the sections harness wrote: sections that differ were edited by hand and are kept |
 | `fingerprint` | The `sha256` of the request: the dialogue sent, the verdict, the prompt, the headings, the provider, the model and the effort; an equal one means the summary is up to date |
 | `transcript_bytes` | The size of the transcript when it was summarized | The mapping of each provider's counters and
@@ -135,7 +137,8 @@ the agent's output, never over it:
 
 - Arrows, Tab or `s`, `f`, `w` choose, Enter saves: `s⏎`, `f⏎` and a bare
   `⏎` do what they did. The current result is the default. Failure asks why,
-  in one line; a pasted text never submits it.
+  in one line, starting from the reason the note has; clear it to remove
+  it. A pasted text never submits it.
 - Esc at the result, or Ctrl-C, leaves the note as it is. The exit code is
   always the agent's.
 - Once saved, the card folds into two lines in the scrollback, followed by
@@ -184,7 +187,7 @@ in it, and the prompt says so: what the agent says it did is written as its
 account, not as a checked fact.
 
 The dialogue goes whole up to `[summary] limit_bytes`, 300 000 bytes by
-default (an 8.4 MB transcript of a long session had 181 KB of dialogue).
+default and never less than 4096 (an 8.4 MB transcript of a long session had 181 KB of dialogue).
 Over the limit, your turns are kept whole; the agent's long turns are
 shortened to their beginning and end, oldest first, and then whole turns of
 the agent are removed from the middle out, each run marked with what was
@@ -208,8 +211,9 @@ Anthropic's `system`. It holds instructions only, with one placeholder,
 `{{headings}}`, which becomes the four headings of the template; its
 frontmatter is ignored. The shape of the answer is not in the file: the
 JSON schema stays in harness as the contract `session-summary@1`, and an
-answer that does not match it fails the summary and leaves the note as it
-was.
+answer that does not match it fails the summary and leaves the title and
+the sections as they were; only `summary` and the notice under the title
+say that it failed.
 
 A file that is not UTF-8, is empty, is larger than 32 KB or has another
 placeholder makes no request: the summary fails with the file and the

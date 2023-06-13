@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:41Z
-updatedAt: 2026-11-29T09:13:26Z
-lastEditedAt: 2026-11-29T09:13:26Z
+updatedAt: 2026-11-29T11:15:32Z
+lastEditedAt: 2026-11-29T11:15:32Z
 closedAt: null
 ---
 
@@ -42,7 +42,7 @@ alias = "@Development://{{.Repo}}"
 path  = "~/Reflection/{{.Name}}"
 alias = "@{{.Name}}"
 
-[aliases]                       # explicit ones still win
+[aliases]                       # explicit ones win at the same depth
 "~/Development" = "@Development"
 "~/.dotfiles"   = "@dotfiles"
 ```
@@ -55,7 +55,7 @@ $ harness with claude …                           # project: "@Development://h
 ## Acceptance criteria
 
 - [ ] `[[projects]]` rules match a directory by a path pattern with named segments in the maintainer's template syntax (`{{.Owner}}`, `{{.Repo}}`, any `{{.Name}}`), each segment one path component; the alias is the same template filled with the captures.
-- [ ] A directory inside a matched project gets the project's alias; explicit `[aliases]` win over rules; among rules, the most specific match wins (the most literal components), and a tie is resolved by the order in the file.
+- [ ] A directory inside a matched project gets the project's alias. The deepest match wins (an alias counts the components of its directory, a rule those of its pattern), so `"~/Development" = "@Development"` names the folders and a rule names the checkouts under it; at the same depth an explicit `[aliases]` entry wins over a rule; among rules the most specific match wins (the most literal components), and a tie is resolved by the order in the file. (Amended on 2026-11-29 in the review of v0.2.0: "explicit aliases win over rules" read literally contradicted the PoC.)
 - [ ] Matching respects path boundaries (`~/Development2` does not match `~/Development`) and works through symlinks as today.
 - [ ] Moving a repository to another owner or visibility keeps its alias without a config change.
 - [ ] Two checkouts that would get the same alias are reported by `harness init` and by a `harness config check` with the paths, so the human adds an explicit alias; harness does not pick one silently.

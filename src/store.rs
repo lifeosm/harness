@@ -166,13 +166,32 @@ pub fn add_thread(cfg: &Config, root: &str, thread: Value) -> Result<()> {
 }
 
 /// Refreshes the CLI version and the model from the transcript.
-pub fn refresh_facts(n: &mut Note) {
-    let Some(mut data) = n.data() else { return };
+/// What the transcript says now: the CLI version, the model, the session's
+/// name. Read before taking the lock, since hooks wait for it.
+pub struct Fresh {
+    facts: transcript::Facts,
+    name: Option<String>,
+}
+
+pub fn fresh(cfg: &Config, key: &str) -> Fresh {
+    let data = read(&note_path(cfg, key))
+        .ok()
+        .and_then(|n| n.data())
+        .unwrap_or_default();
     let agent = data["agent"].as_str().unwrap_or("claude").to_string();
-    let Some(t) = data["transcript"].as_str().map(paths::expand) else {
-        return;
-    };
-    let f = transcript::facts(&agent, &t);
+    let facts = data["transcript"]
+        .as_str()
+        .map(|t| transcript::facts(&agent, &paths::expand(t)))
+        .unwrap_or_default();
+    Fresh {
+        facts,
+        name: session_name(&data, key),
+    }
+}
+
+/// Puts the CLI version and the model from the transcript into the note.
+fn refresh_facts(n: &mut Note, f: &transcript::Facts) {
+    let Some(mut data) = n.data() else { return };
     let mut changed = false;
     if f.cli.is_some() && data["cli"].as_str() != f.cli.as_deref() {
         data["cli"] = json!(f.cli);
@@ -236,24 +255,41 @@ pub fn session_name(data: &Value, key: &str) -> Option<String> {
     transcript::session_name(agent, &t, split_key(key).1)
 }
 
+/// Takes the title from the session's name again, if it is harness's to take.
+pub fn refresh_title(cfg: &Config, key: &str) -> Result<()> {
+    let name = fresh(cfg, key).name;
+    let _g = state::global_lock()?;
+    let path = note_path(cfg, key);
+    let mut n = read(&path)?;
+    let Some(mut data) = n.data() else { return Ok(()) };
+    if apply_title(&mut n, &mut data, key, name.as_deref(), None) {
+        n.set_data(&data);
+        write(&path, &n)?;
+    }
+    Ok(())
+}
+
 /// Sets the verdict of a session.
 pub fn mark(cfg: &Config, key: &str, result: &str, why: Option<&str>) -> Result<()> {
     if !RESULTS.contains(&result) {
         bail!("result must be one of success, failure, wip");
     }
+    let fresh = fresh(cfg, key);
     let _g = state::global_lock()?;
     let path = note_path(cfg, key);
     let mut n = read(&path)?;
-    refresh_facts(&mut n);
+    refresh_facts(&mut n, &fresh.facts);
     n.set("result", Some(result));
     let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
-    let name = session_name(&data, key);
-    apply_title(&mut n, &mut data, key, name.as_deref(), None);
+    apply_title(&mut n, &mut data, key, fresh.name.as_deref(), None);
     data["marked_at"] = json!(state::now());
     data["marked_by"] = json!("human");
-    let why = why.map(str::trim).filter(|w| !w.is_empty());
-    if why.is_some() || result != "failure" {
-        data["why"] = json!(why);
+    // `None` keeps the reason of a failure; an empty one clears it.
+    match why.map(str::trim) {
+        Some("") => data["why"] = Value::Null,
+        Some(w) => data["why"] = json!(w),
+        None if result != "failure" => data["why"] = Value::Null,
+        None => {}
     }
     if result == "wip" {
         unpend(&mut data, &mut n);
@@ -272,6 +308,9 @@ pub fn summary_behind(n: &Note) -> bool {
     }
     let Some(d) = n.data() else { return false };
     let s = &d["summary"];
+    if s["status"] == "failed" && s["transient"] == false {
+        return false;
+    }
     if s["status"] != "done" {
         return true;
     }
@@ -307,10 +346,14 @@ pub fn failed_notice(key: &str, error: &str) -> String {
 }
 
 /// A summary is due: `status: "pending"` and a notice, before the worker.
+/// Every request counts: a worker writes only the answer to the latest one.
 fn pend(data: &mut Value, n: &mut Note) {
     if !data["summary"].is_object() {
         data["summary"] = json!({});
     }
+    // The count lives beside `summary`, which a cancelled request empties.
+    let request = data["requests"].as_u64().unwrap_or(0) + 1;
+    data["requests"] = json!(request);
     data["summary"]["status"] = json!("pending");
     n.set_notice(Some(("info", &pending_notice())));
 }
@@ -321,10 +364,10 @@ fn unpend(data: &mut Value, n: &mut Note) {
     if s["status"] != "pending" {
         return;
     }
-    if s.get("fingerprint").is_some() || s.get("sections").is_some() && s.get("error").is_none() {
-        s["status"] = json!("done");
-    } else if s.get("error").is_some() {
+    if s.get("error").is_some() {
         s["status"] = json!("failed");
+    } else if s.get("fingerprint").is_some() || s.get("sections").is_some() {
+        s["status"] = json!("done");
     } else {
         *s = Value::Null;
     }
@@ -337,7 +380,7 @@ pub fn mark_if_changed(cfg: &Config, key: &str, result: &str, why: Option<&str>)
     let n = read(&note_path(cfg, key))?;
     let data = n.data().unwrap_or_default();
     let marked = !data["marked_at"].is_null();
-    let same_why = why.is_none_or(|w| data["why"].as_str() == Some(w.trim()));
+    let same_why = why.is_none_or(|w| data["why"].as_str().unwrap_or("") == w.trim());
     if marked && n.get("result").as_deref() == Some(result) && same_why {
         return Ok(false);
     }
@@ -377,14 +420,6 @@ pub fn list(cfg: &Config) -> Vec<(String, Note)> {
 /// or the resume command of its `session` field.
 pub fn find(cfg: &Config, query: &str) -> Result<String> {
     let q = query.trim();
-    if q.contains(char::is_whitespace) {
-        if let Some(k) = key_of_command(q)
-            && note_path(cfg, &k).exists()
-        {
-            return Ok(k);
-        }
-        bail!("no session matches {q}");
-    }
     if q.ends_with(".md") {
         let p = paths::expand(q);
         let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -392,6 +427,14 @@ pub fn find(cfg: &Config, query: &str) -> Result<String> {
             return Ok(stem.to_string());
         }
         bail!("{q} is not a session note in {}", paths::abbrev(&cfg.stream_dir()));
+    }
+    if q.contains(char::is_whitespace) {
+        if let Some(k) = key_of_command(q)
+            && note_path(cfg, &k).exists()
+        {
+            return Ok(k);
+        }
+        bail!("no session matches {q}");
     }
     let all = list(cfg);
     let hits: Vec<&String> = all
@@ -499,6 +542,21 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_is_kept_by_none_and_cleared_by_empty() {
+        let _env = crate::testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = crate::testkit::config(dir.path());
+        let key = crate::testkit::note(&cfg, dir.path(), "dddd0000-1111-2222-3333-444444444444", &[]);
+        let why = |cfg: &Config| read(&note_path(cfg, &key)).unwrap().data().unwrap()["why"].clone();
+        mark(&cfg, &key, "failure", Some("tests")).unwrap();
+        mark(&cfg, &key, "failure", None).unwrap();
+        assert_eq!(why(&cfg), "tests");
+        assert!(!mark_if_changed(&cfg, &key, "failure", Some("tests")).unwrap());
+        assert!(mark_if_changed(&cfg, &key, "failure", Some("")).unwrap());
+        assert!(why(&cfg).is_null());
+    }
+
+    #[test]
     fn the_receipt_adds_cd_only_when_the_session_ran_elsewhere() {
         let dir = tempfile::tempdir().unwrap();
         let here = dir.path().join("here");
@@ -530,5 +588,10 @@ mod tests {
         let n = read(&path).unwrap();
         assert_eq!(n.get("session").unwrap(), resume_command(&key));
         assert_eq!(find(&cfg, &resume_command(&key)).unwrap(), key);
+        assert_eq!(
+            find(&cfg, &path.display().to_string()).unwrap(),
+            key,
+            "a path with a space in it"
+        );
     }
 }

@@ -79,6 +79,9 @@ pub struct Canned {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    /// Runs after the request is read and before the answer: the world
+    /// changing while the model writes.
+    pub meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Canned {
@@ -87,6 +90,7 @@ impl Canned {
             status: 200,
             headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
             body: body.to_string(),
+            meanwhile: None,
         }
     }
 
@@ -95,6 +99,7 @@ impl Canned {
             status,
             headers: vec![],
             body: "{}".into(),
+            meanwhile: None,
         }
     }
 }
@@ -125,6 +130,9 @@ pub fn serve(responses: Vec<Canned>) -> (String, Arc<Mutex<Vec<String>>>) {
             let mut body = vec![0; len];
             let _ = reader.read_exact(&mut body);
             log.lock().unwrap().push(String::from_utf8_lossy(&body).to_string());
+            if let Some(f) = r.meanwhile {
+                f();
+            }
             let mut out = stream;
             let mut head = format!(
                 "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",

@@ -53,7 +53,7 @@ A summary is written by OpenAI or Anthropic, and each reports tokens and time in
 
 - **REQ-1.** `usage` has `input`, `cached`, `cache_write`, `output`, `reasoning` as defined in the mapping, and `raw`, the provider's object as returned.
 - **REQ-2.** `duration_ms` is measured by harness from the first byte sent to the last byte received, summed over attempts; `attempts` counts them.
-- **REQ-3.** `server_ms` is the provider's own processing time of the successful attempt, from a response header; absent if the header is.
+- **REQ-3.** `server_ms` is the provider's own processing time of the attempt that answered (HTTP success, whether or not its answer was usable), from a response header; absent if the header is. Worded so on 2026-11-29 during the review of [[HRNS-10]].
 
 ### Invariants and constraints
 

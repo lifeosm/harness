@@ -110,6 +110,13 @@ impl Card {
                 KeyCode::Left | KeyCode::Up | KeyCode::BackTab => self.focus = (self.focus + 2) % 3,
                 KeyCode::Right | KeyCode::Down | KeyCode::Tab => self.focus = (self.focus + 1) % 3,
                 KeyCode::Char(c) if !ctrl => {
+                    // The same keys under a Russian layout: ы, а, ц.
+                    let c = match c.to_lowercase().next().unwrap_or(c) {
+                        'ы' => 's',
+                        'а' => 'f',
+                        'ц' => 'w',
+                        c => c,
+                    };
                     if let Some(i) = RESULTS.iter().position(|r| r.starts_with(c.to_ascii_lowercase())) {
                         self.focus = i;
                     }
@@ -127,7 +134,9 @@ impl Card {
             },
             Stage::Why => match key.code {
                 KeyCode::Enter => {
-                    let why = Some(self.why.text.trim().to_string()).filter(|w| !w.is_empty());
+                    // The editor starts with the reason the note has: an
+                    // empty one is a reason cleared, not a reason kept.
+                    let why = Some(self.why.text.trim().to_string());
                     self.outcome = Some(Outcome::Save {
                         result: "failure".into(),
                         why,
@@ -463,12 +472,33 @@ pub fn fits() -> bool {
     if term.is_empty() || term == "dumb" {
         return false;
     }
+    // The cursor query goes to stdout: a redirected stdout would get it.
+    if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        return false;
+    }
     terminal::size().is_ok_and(|(w, h)| w >= MIN_WIDTH && h > HEIGHT)
 }
 
-/// Runs the card until the human chooses. An error means: ask by line.
-pub fn ask(facts: Facts) -> Result<Outcome> {
+/// Why the card gave up, and what the human had chosen and typed by then.
+pub struct Fallback {
+    pub error: anyhow::Error,
+    pub focus: String,
+    pub why: Option<String>,
+}
+
+/// Runs the card until the human chooses. A fallback means: ask by line.
+pub fn ask(facts: Facts) -> std::result::Result<Outcome, Fallback> {
     let mut card = Card::new(facts);
+    run(&mut card).map_err(|error| Fallback {
+        error,
+        focus: RESULTS[card.focus].to_string(),
+        // An emptied reason the note had is a reason cleared: `Some("")`.
+        why: Some(card.why.text.trim().to_string())
+            .filter(|w| !w.is_empty() || card.facts.why.as_deref().is_some_and(|f| !f.trim().is_empty())),
+    })
+}
+
+fn run(card: &mut Card) -> Result<Outcome> {
     let guard = Guard::enter()?;
     let mut t = Terminal::with_options(
         CrosstermBackend::new(std::io::stderr()),
@@ -527,7 +557,7 @@ pub fn receipt(facts: &Facts, result: &str, why: Option<&str>, saved: bool) -> V
     );
     head.push_str(if saved { " · saved" } else { " · kept" });
     let mut lines = vec![head];
-    if let Some(w) = why {
+    if let Some(w) = why.filter(|w| !w.trim().is_empty()) {
         lines.push(format!(" {} why: {}", ui::corner(), ui::clean(w)));
     }
     lines
@@ -611,6 +641,8 @@ mod tests {
         assert_eq!(c.focus, 0);
         c.update(key(KeyCode::BackTab));
         assert_eq!(c.focus, 2);
+        c.update(key(KeyCode::Char('ы')));
+        assert_eq!(c.focus, 0, "a Russian layout chooses too");
     }
 
     #[test]

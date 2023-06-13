@@ -49,7 +49,7 @@ pub struct Summary {
     pub wait: bool,
     /// The whole summary job, retries included, in seconds.
     pub deadline_seconds: u64,
-    /// The most of the dialogue sent to the model, in bytes.
+    /// The most of the dialogue sent to the model, in bytes; at least 4096.
     pub limit_bytes: usize,
     /// Seconds to wait before each attempt; not in the config file.
     #[serde(skip)]

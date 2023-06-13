@@ -32,9 +32,16 @@ pub enum End {
     Lost,
 }
 
-/// What the watcher knows of one item: the worker's last state, if fresh.
+/// What the watcher knows of one item: the worker's last state, if fresh:
+/// written after its own worker started, or by another worker that is still
+/// at it (its own then finds the lock busy and leaves the job to it).
 fn fresh(key: &str, since_ms: u64) -> Option<Progress> {
-    progress::load(key).filter(|p| p.updated_ms >= since_ms)
+    progress::load(key).filter(|p| p.updated_ms >= since_ms || (!p.finished() && alive(p.pid)))
+}
+
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    pid != 0 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
 }
 
 /// Waits for the summaries of `items`, drawing their progress on stderr.
@@ -54,7 +61,10 @@ pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline:
             .is_none_or(|c| c.try_wait().map(|s| s.is_some()).unwrap_or(true));
         let end = if all_done {
             Some(End::Finished)
-        } else if gone && start.elapsed() > Duration::from_millis(300) {
+        } else if gone
+            && start.elapsed() > Duration::from_millis(300)
+            && !states.iter().flatten().any(|p| !p.finished() && alive(p.pid))
+        {
             // One last look: the worker may have finished as it exited.
             let states: Vec<Option<Progress>> = items.iter().map(|i| fresh(&i.key, since_ms)).collect();
             if states.iter().all(|s| s.as_ref().is_some_and(Progress::finished)) {
@@ -62,7 +72,7 @@ pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline:
             } else {
                 Some(End::Lost)
             }
-        } else if start.elapsed() > deadline + Duration::from_secs(30) {
+        } else if start.elapsed() > deadline * items.len().max(1) as u32 + Duration::from_secs(30) {
             Some(End::Detached)
         } else {
             None
@@ -109,8 +119,13 @@ pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline:
 fn pressed_detach(wait: Duration) -> bool {
     let deadline = Instant::now() + wait;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        if !event::poll(left).unwrap_or(false) {
-            return false;
+        match event::poll(left) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(_) => {
+                std::thread::sleep(left);
+                return false;
+            }
         }
         if let Ok(Event::Key(k)) = event::read()
             && k.kind == KeyEventKind::Press
@@ -218,7 +233,7 @@ fn done_line(p: &Progress) -> String {
     if m.starts_with("up to date") {
         return "summary up to date".into();
     }
-    if m.starts_with("skipped") || m.starts_with("already running") {
+    if m.starts_with("skipped") || m.starts_with("already running") || m.starts_with("queued") {
         return ui::clean(m);
     }
     let mut l = format!(
@@ -241,11 +256,23 @@ fn redraw(out: &mut impl Write, drawn: &mut usize, lines: &[String]) {
         let _ = queue!(out, cursor::MoveUp(*drawn as u16), cursor::MoveToColumn(0));
     }
     let _ = queue!(out, terminal::Clear(terminal::ClearType::FromCursorDown));
+    let mut rows = 0;
     for l in lines {
-        let _ = write!(out, "{}\r\n", ui::fit(l, width.saturating_sub(1)));
+        // A command is never shortened: it wraps, and its rows are counted.
+        let shown = if is_command(l) {
+            l.clone()
+        } else {
+            ui::fit(l, width.saturating_sub(1))
+        };
+        rows += ui::width(&shown).max(1).div_ceil(width.max(1));
+        let _ = write!(out, "{shown}\r\n");
     }
     let _ = out.flush();
-    *drawn = lines.len();
+    *drawn = rows;
+}
+
+fn is_command(line: &str) -> bool {
+    line.contains("harness summarize")
 }
 
 /// Prints only the lines that are new or changed, never moving the cursor.
