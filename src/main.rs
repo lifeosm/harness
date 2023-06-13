@@ -89,6 +89,11 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Check the config: the `[[projects]]` rules, and directories they name alike.
+    Config {
+        #[arg(value_parser = ["check"])]
+        action: String,
+    },
     /// Show, write or check the instructions of the summary in the Logbook.
     Prompt {
         /// show: the text that would be sent; init: write the built-in one,
@@ -184,6 +189,22 @@ fn run(cmd: Cmd) -> Result<i32> {
             return Ok(failed as i32);
         }
         Cmd::Prompt { action } => return prompt_cmd(&Config::load()?, &action),
+        Cmd::Config { .. } => {
+            let cfg = Config::load()?;
+            let problems = cfg.check();
+            for p in &problems {
+                println!("{p}");
+            }
+            if problems.is_empty() {
+                println!(
+                    "ok: {} rules, {} aliases in {}",
+                    cfg.projects.len(),
+                    cfg.aliases.len(),
+                    paths::abbrev(&paths::config_file())
+                );
+            }
+            return Ok(!problems.is_empty() as i32);
+        }
         Cmd::Hook { .. } => unreachable!(),
         Cmd::Hooks { action } => match action.as_str() {
             "install" => init::install()?,

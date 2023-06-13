@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, Rule};
 use crate::paths;
 use crate::state;
 use crate::template;
@@ -53,22 +53,33 @@ pub const STATUS: &str = "LifeOS Harness";
 
 pub fn run(yes: bool, no_hooks: bool) -> Result<()> {
     let path = paths::config_file();
+    let proposal = propose(&paths::home(), &fetch_toml());
     if path.exists() {
-        println!("config   {} (kept)", paths::abbrev(&path));
+        update_config(&path, &proposal, yes)?;
     } else {
-        let proposed = propose_aliases();
+        let n = proposal.rules.len() + proposal.aliases.len();
         let take = yes
-            || (std::io::stdin().is_terminal()
-                && confirm(&format!("Add {} proposed project aliases?", proposed.len()))?);
-        let (on, off) = if take {
-            (proposed, BTreeMap::new())
+            || (std::io::stdin().is_terminal() && {
+                print_proposal(&proposal, &[]);
+                confirm(&format!("Use these {n} project names?"), true)?
+            });
+        let text = if take {
+            config::template(&proposal.rules, &proposal.aliases, &BTreeMap::new())
         } else {
-            (BTreeMap::new(), proposed)
+            config::template(&[], &BTreeMap::new(), &proposal.aliases)
         };
-        paths::write_atomic(&path, &config::template(&on, &off))?;
-        println!("config   {} ({} aliases)", paths::abbrev(&path), on.len());
+        paths::write_atomic(&path, &text)?;
+        let (r, a) = if take {
+            (proposal.rules.len(), proposal.aliases.len())
+        } else {
+            (0, 0)
+        };
+        println!("config   {} ({r} rules, {a} aliases)", paths::abbrev(&path));
     }
     let cfg = Config::load()?;
+    for problem in cfg.check() {
+        println!("config   {problem}");
+    }
     let made = logbook(&cfg.memory_dir())?;
     println!("logbook  {} ({made} files created)", paths::abbrev(&cfg.memory_dir()));
     if !no_hooks {
@@ -81,13 +92,258 @@ pub fn run(yes: bool, no_hooks: bool) -> Result<()> {
     Ok(())
 }
 
-fn confirm(q: &str) -> Result<bool> {
+/// Project names harness proposes: rules for the folders that hold
+/// checkouts and an alias for each such folder.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Proposal {
+    pub rules: Vec<Rule>,
+    pub aliases: BTreeMap<String, String>,
+}
+
+/// `$XDG_CONFIG_HOME/maintainer/fetch.toml`, the maintainer workspace.
+fn fetch_toml() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths::home().join(".config"))
+        .join("maintainer")
+        .join("fetch.toml")
+}
+
+fn shown(home: &Path, p: &Path) -> String {
+    match p.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => p.display().to_string(),
+    }
+}
+
+/// Reads the layout from the maintainer's `fetch.toml` when it exists,
+/// otherwise from the folders it finds: `~/Development/<group>/<owner>/<repo>`,
+/// the Reflection vaults, Sparkle.
+pub fn propose(home: &Path, fetch: &Path) -> Proposal {
+    let mut p = Proposal::default();
+    let expand = |s: &str| match s.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(s),
+    };
+    let workspace = std::fs::read_to_string(fetch)
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Value>(&t).ok());
+    let mut roots: Vec<(PathBuf, String)> = Vec::new();
+    if let Some(w) = &workspace {
+        let root = w["workspace"].get("root").and_then(|v| v.as_str()).map(expand);
+        let layout = w["workspace"].get("path").and_then(|v| v.as_str()).unwrap_or("");
+        if let Some(root) = root
+            && !layout.is_empty()
+        {
+            roots.push((root.clone(), layout.to_string()));
+            let repos = w.get("repos").and_then(|r| r.as_array()).cloned().unwrap_or_default();
+            let mut contrib = false;
+            for r in &repos {
+                let Some(path) = r.get("path").and_then(|v| v.as_str()).map(expand) else {
+                    continue;
+                };
+                if let Ok(rest) = path.strip_prefix(root.join("contrib")) {
+                    contrib |= rest.components().count() == 2;
+                } else if !path.starts_with(&root) && !path.starts_with(home.join("Reflection")) {
+                    let name = file_name(&path).trim_start_matches('.').to_string();
+                    if !name.is_empty() {
+                        p.aliases.insert(shown(home, &path), format!("@{name}"));
+                    }
+                }
+            }
+            if contrib {
+                roots.push((root.clone(), "contrib/{{.Owner}}/{{.Repo}}".into()));
+            }
+        }
+    }
+    if roots.is_empty() {
+        let dev = home.join("Development");
+        let found = subdirs(&dev)
+            .iter()
+            .flat_map(|g| subdirs(g))
+            .flat_map(|o| subdirs(&o))
+            .any(|r| r.join(".git").exists());
+        if found {
+            roots.push((dev, "{{.Visibility}}/{{.Owner}}/{{.Repo}}".into()));
+        }
+    }
+    for (root, layout) in &roots {
+        let name = file_name(root);
+        let last = layout.rsplit('/').next().unwrap_or("{{.Repo}}");
+        p.rules.push(Rule {
+            path: format!("{}/{layout}", shown(home, root)),
+            alias: format!("@{name}://{last}"),
+        });
+        p.aliases.insert(shown(home, root), format!("@{name}"));
+    }
+    let reflection = home.join("Reflection");
+    if !subdirs(&reflection).is_empty() {
+        p.rules.push(Rule {
+            path: format!("{}/{{{{.Name}}}}", shown(home, &reflection)),
+            alias: "@{{.Name}}".into(),
+        });
+    }
+    let sparkle = home.join("Documents").join("Sparkle");
+    if sparkle.is_dir() {
+        p.aliases.insert(shown(home, &sparkle), "@Sparkle".into());
+    }
+    p
+}
+
+fn print_proposal(p: &Proposal, drop: &[(String, String)]) {
+    for r in &p.rules {
+        println!("  + [[projects]] {} = {}", r.path, r.alias);
+    }
+    for (k, v) in &p.aliases {
+        println!("  + [aliases] {k} = {v}");
+    }
+    if !drop.is_empty() {
+        println!("  - {} explicit aliases a rule already gives, such as:", drop.len());
+        for (k, v) in drop.iter().take(5) {
+            println!("      {k} = {v}");
+        }
+    }
+}
+
+/// Offers the rules to a config that exists: what to add, and the explicit
+/// aliases a rule would give anyway. Nothing is written without a yes.
+fn update_config(path: &Path, proposal: &Proposal, yes: bool) -> Result<()> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    let cfg = Config::load_from(path)?;
+    let add = Proposal {
+        rules: proposal
+            .rules
+            .iter()
+            .filter(|r| !cfg.projects.iter().any(|c| c.path == r.path))
+            .cloned()
+            .collect(),
+        aliases: proposal
+            .aliases
+            .iter()
+            .filter(|(k, _)| !cfg.aliases.contains_key(*k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    };
+    let mut after = cfg.clone();
+    after.projects.extend(add.rules.iter().cloned());
+    after.aliases.extend(add.aliases.clone());
+    let mut drop = Vec::new();
+    for (dir, alias) in &cfg.aliases {
+        let mut without = after.clone();
+        without.aliases.remove(dir);
+        let d = paths::expand(dir);
+        if without
+            .resolve(&d)
+            .is_some_and(|m| m.rule.is_some() && &m.alias == alias)
+        {
+            drop.push((dir.clone(), alias.clone()));
+        }
+    }
+    if add.rules.is_empty() && add.aliases.is_empty() && drop.is_empty() {
+        println!("config   {} (kept)", paths::abbrev(path));
+        return Ok(());
+    }
+    println!("config   {}: proposed project names", paths::abbrev(path));
+    print_proposal(&add, &drop);
+    let take = yes || (std::io::stdin().is_terminal() && confirm("Write them into the config?", false)?);
+    if !take {
+        println!(
+            "config   {} (kept; `harness init --yes` writes the proposal)",
+            paths::abbrev(path)
+        );
+        return Ok(());
+    }
+    let new = edit_config(&text, &add, &drop)?;
+    let mut want = after;
+    for (k, _) in &drop {
+        want.aliases.remove(k);
+    }
+    let got = toml::from_str::<Config>(&new).context("the edited config does not parse")?;
+    if got.projects != want.projects || got.aliases != want.aliases {
+        bail!("the config could not be edited safely; add the lines above by hand");
+    }
+    let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S");
+    let backup = paths::state_dir().join("backups").join(format!("config.toml.{stamp}"));
+    paths::write_atomic(&backup, &text)?;
+    paths::write_atomic(path, &new)?;
+    println!(
+        "config   {} ({} rules and {} aliases added, {} aliases dropped; the old one is {})",
+        paths::abbrev(path),
+        add.rules.len(),
+        add.aliases.len(),
+        drop.len(),
+        paths::abbrev(&backup)
+    );
+    Ok(())
+}
+
+/// The config text with the rules before `[aliases]`, the new aliases at its
+/// top and the dropped ones taken out; every other line stays as it is.
+pub fn edit_config(text: &str, add: &Proposal, drop: &[(String, String)]) -> Result<String> {
+    let rules: String = add
+        .rules
+        .iter()
+        .map(|r| {
+            format!(
+                "[[projects]]\npath  = {}\nalias = {}\n\n",
+                toml_str(&r.path),
+                toml_str(&r.alias)
+            )
+        })
+        .collect();
+    let aliases: String = add
+        .aliases
+        .iter()
+        .map(|(k, v)| format!("{} = {}\n", toml_str(k), toml_str(v)))
+        .collect();
+    let mut out = String::new();
+    let mut section = String::new();
+    let mut placed = false;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim();
+        if t.starts_with('[') {
+            section = t.to_string();
+        }
+        if t == "[aliases]" && !placed {
+            out.push_str(&rules);
+            out.push_str(line);
+            out.push_str(&aliases);
+            placed = true;
+            continue;
+        }
+        if section == "[aliases]"
+            && !t.starts_with('#')
+            && let Ok(v) = toml::from_str::<BTreeMap<String, String>>(t)
+            && v.iter().any(|(k, a)| drop.iter().any(|(dk, da)| dk == k && da == a))
+        {
+            continue;
+        }
+        out.push_str(line);
+    }
+    if !placed {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+        out.push_str(&rules);
+        out.push_str("[aliases]\n");
+        out.push_str(&aliases);
+    }
+    Ok(out)
+}
+
+fn toml_str(s: &str) -> String {
+    toml::Value::String(s.to_string()).to_string()
+}
+
+fn confirm(q: &str, default: bool) -> Result<bool> {
     let mut err = std::io::stderr();
-    write!(err, "{q} [Y/n] ")?;
+    write!(err, "{q} {} ", if default { "[Y/n]" } else { "[y/N]" })?;
     err.flush()?;
     let mut s = String::new();
     std::io::stdin().lock().read_line(&mut s)?;
-    Ok(!s.trim().to_lowercase().starts_with('n'))
+    let a = s.trim().to_lowercase();
+    Ok(if a.is_empty() { default } else { a.starts_with('y') })
 }
 
 /// Creates the top level of a Sparkle vault. Never overwrites a file.
@@ -134,44 +390,6 @@ fn create_new(path: &Path, content: &str) -> Result<bool> {
     }
     std::fs::write(path, content).with_context(|| format!("write {}", path.display()))?;
     Ok(true)
-}
-
-/// Aliases for the Reflection vaults, Sparkle and the repositories in
-/// `~/Development/<group>/<owner>/<repo>`.
-pub fn propose_aliases() -> BTreeMap<String, String> {
-    let home = paths::home();
-    let mut out = BTreeMap::new();
-    for vault in subdirs(&home.join("Reflection")) {
-        let name = file_name(&vault);
-        out.insert(paths::abbrev(&vault), format!("@{name}"));
-    }
-    let sparkle = home.join("Documents").join("Sparkle");
-    if sparkle.is_dir() {
-        out.insert(paths::abbrev(&sparkle), "@Sparkle".into());
-    }
-    let mut repos: Vec<(String, String, PathBuf)> = Vec::new();
-    for group in subdirs(&home.join("Development")) {
-        for owner in subdirs(&group) {
-            for repo in subdirs(&owner) {
-                if repo.join(".git").exists() {
-                    repos.push((file_name(&owner), file_name(&repo), repo));
-                }
-            }
-        }
-    }
-    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
-    for (_, name, _) in &repos {
-        *count.entry(name.as_str()).or_default() += 1;
-    }
-    for (owner, name, path) in &repos {
-        let alias = if count[name.as_str()] > 1 {
-            format!("@Development://{owner}/{name}")
-        } else {
-            format!("@Development://{name}")
-        };
-        out.insert(paths::abbrev(path), alias);
-    }
-    out
 }
 
 fn subdirs(dir: &Path) -> Vec<PathBuf> {
@@ -373,6 +591,74 @@ mod tests {
         let path = std::env::join_paths([dir.path().join("none"), bin.clone()]).unwrap();
         assert_eq!(stable_exe(&real, Some(&path)), bin.join("harness"));
         assert_eq!(stable_exe(&real, None), real.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn the_maintainer_layout_becomes_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        std::fs::create_dir_all(home.join("Reflection/Logbook")).unwrap();
+        std::fs::create_dir_all(home.join("Development/public/me/x/.git")).unwrap();
+        let fetch = home.join("fetch.toml");
+        std::fs::write(
+            &fetch,
+            r#"
+[workspace]
+root = "~/Development"
+path = "{{.Visibility}}/{{.Owner}}/{{.Repo}}"
+[[repos]]
+match = { id = 1 }
+path = "~/.dotfiles"
+[[repos]]
+match = { id = 2 }
+path = "~/Reflection/Mindset"
+[[repos]]
+match = { id = 3 }
+path = "~/Development/contrib/golang/tools"
+"#,
+        )
+        .unwrap();
+        let p = propose(home, &fetch);
+        let rules: Vec<(&str, &str)> = p.rules.iter().map(|r| (r.path.as_str(), r.alias.as_str())).collect();
+        assert_eq!(
+            rules,
+            [
+                (
+                    "~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}",
+                    "@Development://{{.Repo}}"
+                ),
+                ("~/Development/contrib/{{.Owner}}/{{.Repo}}", "@Development://{{.Repo}}"),
+                ("~/Reflection/{{.Name}}", "@{{.Name}}"),
+            ]
+        );
+        assert_eq!(p.aliases["~/Development"], "@Development");
+        assert_eq!(p.aliases["~/.dotfiles"], "@dotfiles");
+        assert_eq!(p.aliases.len(), 2);
+        // Without fetch.toml, the folders say the same.
+        let p2 = propose(home, &home.join("none.toml"));
+        assert_eq!(p2.rules[0], p.rules[0]);
+        assert_eq!(p2.aliases["~/Development"], "@Development");
+    }
+
+    #[test]
+    fn an_existing_config_gets_the_rules_and_loses_only_what_they_cover() {
+        let text = "memory = \"~/L\"\n\n# Directory = project.\n[aliases]\n\"~/Development/public/me/x\" = \"@Development://x\"\n\"~/.dotfiles\" = \"@dotfiles\"\n# \"~/old\" = \"@old\"\n";
+        let add = Proposal {
+            rules: vec![Rule {
+                path: "~/Development/{{.V}}/{{.O}}/{{.Repo}}".into(),
+                alias: "@Development://{{.Repo}}".into(),
+            }],
+            aliases: [("~/Development".to_string(), "@Development".to_string())].into(),
+        };
+        let drop = [("~/Development/public/me/x".to_string(), "@Development://x".to_string())];
+        let new = edit_config(text, &add, &drop).unwrap();
+        let cfg: Config = toml::from_str(&new).unwrap();
+        assert_eq!(cfg.projects, add.rules);
+        assert_eq!(cfg.aliases.len(), 2);
+        assert_eq!(cfg.aliases["~/.dotfiles"], "@dotfiles");
+        assert!(new.contains("# Directory = project.\n[[projects]]"));
+        assert!(new.contains("# \"~/old\" = \"@old\""), "comments stay");
+        assert!(new.starts_with("memory = \"~/L\"\n"));
     }
 
     #[test]

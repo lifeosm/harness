@@ -225,6 +225,52 @@ The note records the prompt's `source` and the `sha256` of the text after
 the placeholder is filled; each prompt used is kept once under its hash in
 `~/.local/state/harness/prompts/`, so a summary can be traced to its words.
 
+## Project names
+
+`project` names where a session ran: `@Development://harness` rather than
+`~/Development/public/lifeosm/harness`. A rule describes a layout once, in
+the template syntax of the maintainer workspace, and names every checkout
+in it, so a repository that moves to another owner, or from private to
+public, keeps its name:
+
+```toml
+[[projects]]
+path  = "~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}"
+alias = "@Development://{{.Repo}}"
+
+[[projects]]
+path  = "~/Development/contrib/{{.Owner}}/{{.Repo}}"
+alias = "@Development://{{.Repo}}"
+
+[[projects]]
+path  = "~/Reflection/{{.Name}}"
+alias = "@{{.Name}}"
+
+[aliases]                       # one directory each
+"~/Development" = "@Development"
+"~/.dotfiles"   = "@dotfiles"
+```
+
+- Each `{{.Name}}` is one whole path component; the alias is filled with
+  what the path captured. A directory inside a match gets its name.
+- The deepest match wins: `~/Development/public/lifeosm/harness/src` is
+  `@Development://harness`, `~/Development/public` is `@Development`. At the
+  same depth an explicit alias wins over a rule, and among rules the one
+  with more literal components, then the one written first.
+- Components are compared whole, so `~/Development2` is not inside
+  `~/Development`; a symlink on the way counts as its target.
+- `harness config check` reports a rule that does not parse, an alias that
+  names what the path does not capture, and two directories that a rule
+  names alike, with their paths: give one an explicit alias.
+- `harness init` proposes the rules from the maintainer's `fetch.toml`
+  (`~/.config/maintainer/fetch.toml`), or from the folders it finds, and an
+  alias for each folder that holds checkouts. For a config that exists, it
+  shows what it would add and which explicit aliases a rule already gives,
+  and writes nothing without a yes; the old file goes to
+  `~/.local/state/harness/backups/`.
+
+Notes keep the `project` they were written with.
+
 ## Back to a session
 
 The `session` field of a note is the way back, a command to paste into a

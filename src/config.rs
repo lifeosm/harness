@@ -18,8 +18,21 @@ pub struct Config {
     pub track_all: bool,
     pub summary: Summary,
     pub ui: Ui,
-    /// Directory → project name. The longest matching prefix wins.
+    /// Project names by a path pattern, `[[projects]]`.
+    pub projects: Vec<Rule>,
+    /// Directory → project name, for one directory and what is inside it.
     pub aliases: BTreeMap<String, String>,
+}
+
+/// `[[projects]]`: a path pattern with named segments, in the template
+/// syntax of the maintainer workspace, and the alias it gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    /// `~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}`: every
+    /// `{{.Name}}` is one whole path component.
+    pub path: String,
+    /// `@Development://{{.Repo}}`, filled with what the path captured.
+    pub alias: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +63,7 @@ impl Default for Config {
             track_all: false,
             summary: Summary::default(),
             ui: Ui::default(),
+            projects: Vec::new(),
             aliases: BTreeMap::new(),
         }
     }
@@ -123,31 +137,311 @@ impl Config {
         self.memory_dir().join("1. Stream")
     }
 
-    /// The project name of a directory: the alias with the longest matching
-    /// prefix, otherwise the directory itself as `~/...`.
+    /// The project name of a directory: the most specific of the explicit
+    /// aliases and the `[[projects]]` rules that match it, otherwise the
+    /// directory itself as `~/...`. See `resolve`.
     pub fn project(&self, cwd: &Path) -> String {
+        self.resolve(cwd).map(|m| m.alias).unwrap_or_else(|| paths::abbrev(cwd))
+    }
+
+    /// The match that names a directory. The deepest match wins: an alias
+    /// counts the components of its directory, a rule those of its pattern.
+    /// At the same depth an explicit alias wins over a rule, then the rule
+    /// with more literal components, then the rule written first.
+    pub fn resolve(&self, cwd: &Path) -> Option<Match> {
         let real = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-        let mut best: Option<(usize, &String)> = None;
+        let mut best: Option<(Rank, Match)> = None;
+        let mut offer = |rank: Rank, m: Match| {
+            if best.as_ref().is_none_or(|(r, _)| rank > *r) {
+                best = Some((rank, m));
+            }
+        };
         for (dir, alias) in &self.aliases {
             let d = paths::expand(dir);
             let rd = std::fs::canonicalize(&d).unwrap_or_else(|_| d.clone());
             let hit = [&d, &rd].iter().any(|p| cwd.starts_with(p) || real.starts_with(p));
             if hit {
-                let n = d.components().count();
-                if best.is_none_or(|(m, _)| n > m) {
-                    best = Some((n, alias));
+                let depth = d.components().count();
+                let m = Match {
+                    alias: alias.clone(),
+                    rule: None,
+                    root: d,
+                };
+                offer(
+                    Rank {
+                        depth,
+                        explicit: true,
+                        literal: depth,
+                        order: 0,
+                    },
+                    m,
+                );
+            }
+        }
+        for (i, rule) in self.projects.iter().enumerate() {
+            let Ok(pattern) = Pattern::parse(&rule.path) else {
+                continue;
+            };
+            for path in [cwd, real.as_path()] {
+                if let Some((root, caps)) = pattern.matches(path)
+                    && let Ok(alias) = fill(&rule.alias, &caps)
+                {
+                    let rank = Rank {
+                        depth: pattern.segs.len(),
+                        explicit: false,
+                        literal: pattern.literals(),
+                        order: usize::MAX - i,
+                    };
+                    offer(
+                        rank,
+                        Match {
+                            alias,
+                            rule: Some(i),
+                            root,
+                        },
+                    );
+                    break;
                 }
             }
         }
-        match best {
-            Some((_, alias)) => alias.clone(),
-            None => paths::abbrev(cwd),
+        best.map(|(_, m)| m)
+    }
+
+    /// Problems of the `[[projects]]` rules: a pattern that does not parse,
+    /// an alias that names what the path does not capture, and two
+    /// directories on disk that would get the same project from rules.
+    pub fn check(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for r in &self.projects {
+            match Pattern::parse(&r.path) {
+                Err(e) => out.push(format!("[[projects]] path {:?}: {e:#}", r.path)),
+                Ok(p) => {
+                    let names: BTreeMap<String, String> = p.names().into_iter().map(|n| (n.clone(), n)).collect();
+                    if let Err(e) = fill(&r.alias, &names) {
+                        out.push(format!("[[projects]] alias {:?}: {e:#}", r.alias));
+                    }
+                }
+            }
         }
+        for (alias, dirs) in self.collisions() {
+            let list: Vec<String> = dirs.iter().map(|d| paths::abbrev(d)).collect();
+            out.push(format!(
+                "{alias} names {} directories: {}; give one an explicit alias",
+                dirs.len(),
+                list.join(", ")
+            ));
+        }
+        out
+    }
+
+    /// Projects named by a rule for more than one directory on disk.
+    pub fn collisions(&self) -> BTreeMap<String, Vec<PathBuf>> {
+        let mut by: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        for r in &self.projects {
+            let Ok(p) = Pattern::parse(&r.path) else { continue };
+            for dir in p.walk() {
+                if let Some(m) = self.resolve(&dir)
+                    && m.rule.is_some()
+                    && m.root == dir
+                {
+                    let list = by.entry(m.alias).or_default();
+                    if !list.contains(&dir) {
+                        list.push(dir);
+                    }
+                }
+            }
+        }
+        by.retain(|_, v| v.len() > 1);
+        by
     }
 }
 
+/// How a directory got its project.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Match {
+    pub alias: String,
+    /// The index of the rule in `[[projects]]`; `None` for an explicit alias.
+    pub rule: Option<usize>,
+    /// The directory the alias or the rule matched.
+    pub root: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Rank {
+    depth: usize,
+    explicit: bool,
+    literal: usize,
+    order: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Seg {
+    Lit(std::ffi::OsString),
+    Var(String),
+}
+
+/// A path pattern: literal components and `{{.Name}}` ones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pattern {
+    segs: Vec<Seg>,
+}
+
+fn var_name(component: &str) -> Option<&str> {
+    let name = component.strip_prefix("{{.")?.strip_suffix("}}")?;
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some(name)
+}
+
+impl Pattern {
+    pub fn parse(path: &str) -> Result<Pattern> {
+        let p = paths::expand(path);
+        if !p.is_absolute() {
+            anyhow::bail!("not under ~/ or /");
+        }
+        let mut segs = Vec::new();
+        for c in p.components() {
+            let s = c.as_os_str().to_string_lossy();
+            if let Some(name) = var_name(&s) {
+                segs.push(Seg::Var(name.to_string()));
+            } else if s.contains("{{") || s.contains("}}") {
+                anyhow::bail!("{s:?}: a name is a whole component, like {{{{.Repo}}}}");
+            } else {
+                segs.push(Seg::Lit(c.as_os_str().to_os_string()));
+            }
+        }
+        if !segs.iter().any(|s| matches!(s, Seg::Var(_))) {
+            anyhow::bail!("no {{{{.Name}}}} in it: use [aliases] for one directory");
+        }
+        Ok(Pattern { segs })
+    }
+
+    fn literals(&self) -> usize {
+        self.segs.iter().filter(|s| matches!(s, Seg::Lit(_))).count()
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.segs
+            .iter()
+            .filter_map(|s| match s {
+                Seg::Var(n) => Some(n.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The literal start of the pattern, as written and as resolved.
+    fn bases(&self) -> (PathBuf, usize) {
+        let mut base = PathBuf::new();
+        let mut n = 0;
+        for s in &self.segs {
+            match s {
+                Seg::Lit(l) => {
+                    base.push(l);
+                    n += 1;
+                }
+                Seg::Var(_) => break,
+            }
+        }
+        (base, n)
+    }
+
+    /// Whether `path` is the pattern or inside it: the directory matched and
+    /// the captures. Components are compared whole, so `~/Development2` is
+    /// not inside `~/Development`; a symlink in the literal start counts.
+    pub fn matches(&self, path: &Path) -> Option<(PathBuf, BTreeMap<String, String>)> {
+        let (base, n) = self.bases();
+        let real = std::fs::canonicalize(&base).ok();
+        for b in std::iter::once(base.clone()).chain(real) {
+            let Ok(rest) = path.strip_prefix(&b) else { continue };
+            let comps: Vec<&std::ffi::OsStr> = rest.components().map(|c| c.as_os_str()).collect();
+            let tail = &self.segs[n..];
+            if comps.len() < tail.len() {
+                continue;
+            }
+            let mut caps = BTreeMap::new();
+            let mut root = b.clone();
+            let mut ok = true;
+            for (seg, c) in tail.iter().zip(&comps) {
+                root.push(c);
+                match seg {
+                    Seg::Lit(l) if l.as_os_str() == *c => {}
+                    Seg::Lit(_) => {
+                        ok = false;
+                        break;
+                    }
+                    Seg::Var(name) => {
+                        let v = c.to_string_lossy().to_string();
+                        if v.starts_with('.') {
+                            ok = false;
+                            break;
+                        }
+                        caps.insert(name.clone(), v);
+                    }
+                }
+            }
+            if ok {
+                return Some((root, caps));
+            }
+        }
+        None
+    }
+
+    /// The directories on disk that match the whole pattern.
+    pub fn walk(&self) -> Vec<PathBuf> {
+        let (base, n) = self.bases();
+        let mut level = vec![base];
+        for seg in &self.segs[n..] {
+            let mut next = Vec::new();
+            for dir in &level {
+                match seg {
+                    Seg::Lit(l) => {
+                        let d = dir.join(l);
+                        if d.is_dir() {
+                            next.push(d);
+                        }
+                    }
+                    Seg::Var(_) => {
+                        let mut subs: Vec<PathBuf> = std::fs::read_dir(dir)
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .map(|e| e.path())
+                            .filter(|p| p.is_dir())
+                            .filter(|p| !p.file_name().is_some_and(|f| f.to_string_lossy().starts_with('.')))
+                            .collect();
+                        subs.sort();
+                        next.extend(subs);
+                    }
+                }
+            }
+            level = next;
+        }
+        level
+    }
+}
+
+/// `@Development://{{.Repo}}` with the captures; an unknown name is an error.
+pub fn fill(template: &str, caps: &BTreeMap<String, String>) -> Result<String> {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(a) = rest.find("{{") {
+        out.push_str(&rest[..a]);
+        let Some(b) = rest[a..].find("}}") else {
+            anyhow::bail!("an unclosed {{{{ in {template:?}");
+        };
+        let token = &rest[a..a + b + 2];
+        let name = var_name(token).ok_or_else(|| anyhow::anyhow!("{token} is not a {{{{.Name}}}}"))?;
+        let v = caps
+            .get(name)
+            .ok_or_else(|| anyhow::anyhow!("{token} is not in the path"))?;
+        out.push_str(v);
+        rest = &rest[a + b + 2..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 /// The text of a new config file, with comments.
-pub fn template(aliases: &BTreeMap<String, String>, commented: &BTreeMap<String, String>) -> String {
+pub fn template(rules: &[Rule], aliases: &BTreeMap<String, String>, commented: &BTreeMap<String, String>) -> String {
     let mut s = String::from(
         "# harness configuration: https://harness.octolab.org/\n\
          \n\
@@ -177,16 +471,27 @@ pub fn template(aliases: &BTreeMap<String, String>, commented: &BTreeMap<String,
          \n\
          # The language and the headings of the sections come from the Session\n\
          # template in the Logbook: 4. Resources/Assets/Templates/Content/Session.md\n\
+         # The instructions, from 4. Resources/Assets/System/Prompts/: see\n\
+         # `harness prompt show`.\n\
          \n\
          [ui]\n\
          # false: no spinner, no ticking clock, no cursor movement;\n\
          # HARNESS_MOTION=0 does the same.\n\
          motion = true\n\
          \n\
-         # Directory = project. The longest matching prefix wins; a directory\n\
-         # without an alias is written as is.\n\
-         [aliases]\n",
+         # Project names. A rule names every directory its pattern matches, and\n\
+         # what is inside it; each {{.Name}} is one path component. An alias names\n\
+         # one directory. The deepest match wins; at the same depth an alias wins\n\
+         # over a rule. `harness config check` reports two directories named alike.\n",
     );
+    for r in rules {
+        s.push_str(&format!(
+            "\n[[projects]]\npath  = {}\nalias = {}\n",
+            toml_str(&r.path),
+            toml_str(&r.alias)
+        ));
+    }
+    s.push_str("\n[aliases]\n");
     for (k, v) in aliases {
         s.push_str(&format!("{} = {}\n", toml_str(k), toml_str(v)));
     }
@@ -208,7 +513,12 @@ mod tests {
     fn template_parses_back() {
         let mut a = BTreeMap::new();
         a.insert("~/Reflection/Mindset".to_string(), "@Mindset".to_string());
-        let cfg: Config = toml::from_str(&template(&a, &BTreeMap::new())).unwrap();
+        let rules = [rule(
+            "~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}",
+            "@Development://{{.Repo}}",
+        )];
+        let cfg: Config = toml::from_str(&template(&rules, &a, &BTreeMap::new())).unwrap();
+        assert_eq!(cfg.projects, rules);
         assert_eq!(cfg.aliases["~/Reflection/Mindset"], "@Mindset");
         assert!(!cfg.track_all);
         assert_eq!(cfg.summary.model(), "gpt-6-luna");
@@ -218,6 +528,108 @@ mod tests {
         assert_eq!(cfg.summary.deadline_seconds, 300);
         assert_eq!(cfg.summary.limit_bytes, 300_000);
         assert!(cfg.ui.motion);
+    }
+
+    fn rule(path: &str, alias: &str) -> Rule {
+        Rule {
+            path: path.into(),
+            alias: alias.into(),
+        }
+    }
+
+    #[test]
+    fn rules_name_projects_by_pattern_and_survive_a_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Development");
+        let old = root.join("public/lifeosm/harness");
+        let moved = root.join("private/octolab/harness");
+        let fork = root.join("contrib/golang/tools");
+        for d in [&old, &moved, &fork, &root.join("Development2/x/y/z")] {
+            std::fs::create_dir_all(d.join("src")).unwrap();
+        }
+        let r = root.display().to_string();
+        let mut cfg = Config {
+            projects: vec![
+                rule(
+                    &format!("{r}/{{{{.Visibility}}}}/{{{{.Owner}}}}/{{{{.Repo}}}}"),
+                    "@Development://{{.Repo}}",
+                ),
+                rule(
+                    &format!("{r}/contrib/{{{{.Owner}}}}/{{{{.Repo}}}}"),
+                    "@Development://{{.Owner}}/{{.Repo}}",
+                ),
+            ],
+            ..Config::default()
+        };
+        cfg.aliases.insert(r.clone(), "@Development".into());
+        assert_eq!(cfg.project(&old.join("src")), "@Development://harness");
+        assert_eq!(
+            cfg.project(&moved),
+            "@Development://harness",
+            "another owner, the same project"
+        );
+        assert_eq!(
+            cfg.project(&fork),
+            "@Development://golang/tools",
+            "the more literal rule wins"
+        );
+        assert_eq!(
+            cfg.project(&root.join("public")),
+            "@Development",
+            "the root alias for the folders"
+        );
+        assert_eq!(
+            cfg.project(&dir.path().join("Development2/x/y/z")),
+            dir.path().join("Development2/x/y/z").display().to_string()
+        );
+        // An explicit alias of the same depth wins over the rule.
+        cfg.aliases.insert(old.display().to_string(), "@Harness".into());
+        assert_eq!(cfg.project(&old.join("src")), "@Harness");
+        cfg.aliases.remove(&old.display().to_string());
+        // Two checkouts named alike are reported, with their paths.
+        let c = cfg.collisions();
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c["@Development://harness"].len(), 2);
+        assert!(
+            cfg.check()
+                .iter()
+                .any(|l| l.contains("@Development://harness names 2 directories"))
+        );
+    }
+
+    #[test]
+    fn a_symlinked_root_matches_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("Volumes/dev");
+        std::fs::create_dir_all(real.join("public/me/repo")).unwrap();
+        let link = dir.path().join("Development");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let cfg = Config {
+            projects: vec![rule(
+                &format!("{}/{{{{.V}}}}/{{{{.O}}}}/{{{{.Repo}}}}", link.display()),
+                "@D://{{.Repo}}",
+            )],
+            ..Config::default()
+        };
+        assert_eq!(cfg.project(&link.join("public/me/repo")), "@D://repo");
+        assert_eq!(cfg.project(&real.join("public/me/repo")), "@D://repo");
+    }
+
+    #[test]
+    fn broken_rules_are_reported() {
+        let cfg = Config {
+            projects: vec![
+                rule("~/Development/{{.Owner}}-x/{{.Repo}}", "@D://{{.Repo}}"),
+                rule("~/Development/{{.Owner}}/{{.Repo}}", "@D://{{.Name}}"),
+                rule("~/Development/plain", "@D"),
+            ],
+            ..Config::default()
+        };
+        let problems = cfg.check();
+        assert_eq!(problems.len(), 3, "{problems:#?}");
+        assert!(problems[0].contains("a name is a whole component"));
+        assert!(problems[1].contains("{{.Name}} is not in the path"));
+        assert!(problems[2].contains("use [aliases]"));
     }
 
     #[test]
