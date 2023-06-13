@@ -1,4 +1,4 @@
-//! A session note: five frontmatter fields, an H1, the summary sections and
+//! A session note: six frontmatter fields, an H1, the summary sections and
 //! the data block. harness edits only what it owns and keeps the rest.
 
 use serde_json::Value;
@@ -81,8 +81,18 @@ impl Note {
         })
     }
 
+    /// Sets a key to a string always double-quoted, so YAML, Obsidian and
+    /// Dataview read it as text: `"0.1"` would otherwise be a number.
+    pub fn set_text(&mut self, key: &str, value: &str) {
+        let line = format!("{key}: {}", serde_json::to_string(value).unwrap_or_default());
+        self.put(key, line);
+    }
+
     pub fn set(&mut self, key: &str, value: Option<&str>) {
-        let line = fm_line(key, value);
+        self.put(key, fm_line(key, value));
+    }
+
+    fn put(&mut self, key: &str, line: String) {
         match self
             .front
             .iter()
@@ -393,7 +403,7 @@ mod tests {
                 .contains("# claude abc\n\n> [!info] harness: writing the summary since 10:54.\n\n## About")
         );
         n.set_notice(Some(("warning", "the summary failed.")));
-        assert_eq!(n.render().matches("harness:").count(), 1);
+        assert_eq!(n.render().matches("] harness:").count(), 1);
         n.set_sections("## About\n\nNew.");
         assert_eq!(n.notice().as_deref(), Some("the summary failed."));
         n.set_notice(None);

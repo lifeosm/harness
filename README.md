@@ -45,8 +45,9 @@ harness with claude   # or: harness with codex [args]
 - On the first finished turn the root session gets a note in
   `<Logbook>/1. Stream/<agent>-<session-id>.md`. Subagents and nested
   `claude -p` or `codex exec` runs go to its `threads`.
-- The frontmatter holds `uid`, `title`, `project`, `session` and `result`;
-  everything else is in a `json` block with the schema `harness/session@1`.
+- The frontmatter holds `uid`, `title`, `project`, `session`, `result` and
+  `harness`, the version that created the note; everything else is in a
+  `json` block with the schema `harness/session@1`.
 - A session marked `success` or `failure` gets a title and its sections
   (about, decisions, agreements, open questions) from one model, while
   `harness with` shows it being written: OpenAI Responses (`gpt-6-luna`, `store: false`) or Anthropic.
@@ -63,11 +64,18 @@ in the environment turns every hook off.
 
 ## The data block
 
-Everything harness knows about a session, beyond the five frontmatter
+Everything harness knows about a session, beyond the six frontmatter
 fields, is one `json` block at the end of the note, with the schema
 `harness/session@1`. v0.2 changed the contract of this block under the same
 schema version, on purpose: harness has one reader so far, and the notes of
 v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
+
+`harness: "0.2.0"` in the frontmatter is the version that created the note,
+set once, for information: harness never reads it back, and `schema` alone
+tells the shape of the block. It is always quoted, so Obsidian and Dataview
+take it as text (and sort it as text: `"0.10.0"` before `"0.9.0"`). Which harness wrote the current summary is told by `summary` itself:
+its `prompt`, `input.extractor` and contract change when the way a summary
+is made changes.
 
 | Field | What |
 | --- | --- |

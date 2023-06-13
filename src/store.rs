@@ -98,6 +98,10 @@ pub fn write(path: &Path, n: &Note) -> Result<()> {
     paths::write_atomic(path, &n.render()).with_context(|| format!("write {}", path.display()))
 }
 
+/// The version of this harness, which the frontmatter's `harness` records
+/// once, when the note is created; harness never reads it back.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Creates the note of a root session. Does nothing if it exists.
 pub fn create(cfg: &Config, s: &Session) -> Result<bool> {
     let path = note_path(cfg, &s.key);
@@ -126,7 +130,7 @@ pub fn create(cfg: &Config, s: &Session) -> Result<bool> {
         "summary": null,
     });
     let uid = uuid::Uuid::new_v4().to_string();
-    let n = Note::new(
+    let mut n = Note::new(
         &[
             ("uid", Some(&uid)),
             ("title", None),
@@ -138,6 +142,7 @@ pub fn create(cfg: &Config, s: &Session) -> Result<bool> {
         &data,
         Template::load(&cfg.memory_dir()).footnote.as_deref(),
     );
+    n.set_text("harness", VERSION);
     write(&path, &n)?;
     Ok(true)
 }
@@ -492,6 +497,11 @@ mod tests {
         let cfg = crate::testkit::config(dir.path());
         let key = crate::testkit::note(&cfg, dir.path(), "aaaa0000-1111-2222-3333-444444444444", &[]);
         let path = note_path(&cfg, &key);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains(&format!("result: wip\nharness: \"{VERSION}\"\n---\n")),
+            "{text}"
+        );
         mark(&cfg, &key, "success", None).unwrap();
         let n = read(&path).unwrap();
         assert_eq!(n.data().unwrap()["summary"]["status"], "pending");
