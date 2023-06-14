@@ -1,0 +1,28 @@
+# Self-control
+
+Open checks that outlive a working session: things to look at later, decisions
+that are waiting, and follow-ups that still need an issue. Each item says when
+to look, what proves it and what to do if it fails. An item is removed once it
+is proven or moved into an issue.
+
+## Watch
+
+- [ ] **In the first days of v0.2.0** ([HRNS-16](issues/HRNS-16.md)): the
+  manual scenarios M1–M7 in a real terminal, each ticked in the issue with the
+  date and the build: the card in Terminal.app, iTerm2 and tmux, on a light and
+  a dark theme; the summary watched to the end and let go with Esc; a closed
+  terminal that does not stop it; a missing key and a broken prompt; `/rename`
+  in Claude Code and in Codex; `NO_COLOR`, `TERM=dumb`, a narrow terminal and
+  `motion = false`; a Russian template. Also: `codex resume` from another
+  directory (the TUI asks which to use) and SIGTERM during the card (it leaves
+  the terminal raw, a known limit). What fails becomes an issue.
+
+## Decisions waiting
+
+- [ ] **Before planning v0.3.0**: review the visual report "harness v0.2.0:
+  как устроен конец сессии" in Sparkle and accept or reject its risks and
+  decisions, especially the files that grow without bound: `harness.log`, the
+  session records in `sessions/`, the backups ([HRNS-6](issues/HRNS-6.md)), the
+  empty summary locks and the prompt copies. What is not accepted becomes an
+  issue; the decisions D1–D21 are in
+  [the v0.2.0 report](reports/20261129T103625Z.md).

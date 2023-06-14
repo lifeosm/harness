@@ -64,6 +64,16 @@ secrets of the lifeosm organization.
 - Before the tag: `cargo test`, clippy, `tests/e2e.sh` with a key, and the
   manual scenarios of the release issue in a real terminal.
 - A published release is frozen; a missed fix ships in the next patch.
+- After the release, announce it: a row in "Latest contributions" of the
+  [kamilsk/kamilsk](https://github.com/kamilsk/kamilsk) profile README
+  (checkout `~/Development/public/kamilsk/kamilsk`), newest day first, one
+  row per day and project, the label `lh` + version digits, a Notes phrase
+  no longer than the others. The commit is
+  `chore: add harness vX.Y.Z to contribution log` with a paragraph on the
+  release and its slogan, and `Release notes: <url>`.
+- [.github/self-control.md](.github/self-control.md) holds the checks a
+  release leaves open: when to look, what proves it, what to do if it
+  fails. An item goes once proven or filed as an issue; the file is public.
 
 ```sh
 node .github/scripts/release.mjs check vX.Y.Z
