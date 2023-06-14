@@ -264,9 +264,8 @@ fn update_config(path: &Path, proposal: &Proposal, yes: bool) -> Result<()> {
     if serde_json::to_value(&got)? != serde_json::to_value(&want)? {
         bail!("the config could not be edited safely; add the lines above by hand");
     }
-    let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S");
-    let backup = paths::state_dir().join("backups").join(format!("config.toml.{stamp}"));
-    paths::write_atomic(&backup, &text)?;
+    let backup = paths::backup(&backups(), &file_name(path), text.as_bytes())
+        .with_context(|| format!("back up {}; the config is left as it was", path.display()))?;
     paths::write_atomic(path, &new)?;
     println!(
         "config   {} ({} rules and {} aliases added, {} aliases dropped; the old one is {})",
@@ -396,6 +395,11 @@ fn create_new(path: &Path, content: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Where the copies of the files harness changes are kept.
+fn backups() -> PathBuf {
+    paths::state_dir().join("backups")
+}
+
 fn subdirs(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
@@ -496,11 +500,8 @@ fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>)
         return Ok(());
     }
     if path.exists() {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-        let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S");
-        let backup = paths::state_dir().join("backups").join(format!("{name}.{stamp}"));
-        std::fs::create_dir_all(backup.parent().unwrap_or(Path::new(".")))?;
-        std::fs::write(&backup, &text)?;
+        paths::backup(&backups(), &file_name(path), text.as_bytes())
+            .with_context(|| format!("back up {}; it is left as it was", path.display()))?;
     }
     paths::write_atomic(path, &new)?;
     Ok(())
@@ -677,6 +678,36 @@ path = "~/Development/contrib/golang/tools"
         let cfg: Config = toml::from_str(&new).unwrap();
         assert_eq!(cfg.aliases.len(), 2);
         assert_eq!(new.matches("[aliases]").count(), 1);
+    }
+
+    #[test]
+    fn every_write_of_a_settings_file_keeps_its_own_copy() {
+        let _env = crate::testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: the environment is held by testkit::env.
+        unsafe { std::env::set_var("HARNESS_STATE", dir.path().join("state")) };
+        let path = dir.path().join("settings.json");
+        let v0 = "{\"model\": \"x\"}";
+        std::fs::write(&path, v0).unwrap();
+        edit_json(&path, |h| {
+            add_hooks(h, "/a/harness hook claude");
+            Ok(())
+        })
+        .unwrap();
+        let v1 = std::fs::read_to_string(&path).unwrap();
+        edit_json(&path, |h| {
+            remove_hooks(h);
+            Ok(())
+        })
+        .unwrap();
+        let mut copies: Vec<String> = std::fs::read_dir(backups())
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        copies.sort();
+        let mut want = vec![v0.to_string(), v1];
+        want.sort();
+        assert_eq!(copies, want, "two writes, two copies, each the exact bytes it replaced");
     }
 
     #[test]

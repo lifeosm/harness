@@ -81,6 +81,43 @@ pub fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// Keeps a copy of `bytes`, the content of the file `name`, in `dir` as
+/// `<name>.<stamp>`, and returns its path. A copy of that name already there
+/// is never replaced: the next one gets `.1`, `.2` and so on after it.
+pub fn backup(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S").to_string();
+    backup_at(dir, name, bytes, &stamp)
+}
+
+fn backup_at(dir: &Path, name: &str, bytes: &[u8], stamp: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    let base = format!("{name}.{stamp}");
+    for n in 0..1000 {
+        let path = if n == 0 {
+            dir.join(&base)
+        } else {
+            dir.join(format!("{base}.{n}"))
+        };
+        let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        // A copy cut short is no copy: it goes, and the file it was to
+        // protect is left alone by the caller.
+        if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        return Ok(path);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("1000 copies of {name} in one second"),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,5 +128,23 @@ mod tests {
         assert!(p.is_absolute());
         assert_eq!(abbrev(&p), "~/Reflection/Logbook");
         assert_eq!(abbrev(Path::new("/opt/x")), "/opt/x");
+    }
+
+    #[test]
+    fn a_backup_never_replaces_an_earlier_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = dir.path().join("backups");
+        let first = backup_at(&b, "settings.json", b"{\"a\": 1}\n", "20261129T130512").unwrap();
+        let second = backup_at(&b, "settings.json", b"{}\n", "20261129T130512").unwrap();
+        let third = backup_at(&b, "settings.json", b"", "20261129T130512").unwrap();
+        assert_eq!(first, b.join("settings.json.20261129T130512"));
+        assert_eq!(second, b.join("settings.json.20261129T130512.1"));
+        assert_eq!(third, b.join("settings.json.20261129T130512.2"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"{\"a\": 1}\n");
+        assert_eq!(std::fs::read(&second).unwrap(), b"{}\n");
+        assert_eq!(std::fs::read(&third).unwrap(), b"");
+        // A directory that cannot be made is an error, and no copy is claimed.
+        std::fs::write(dir.path().join("file"), "").unwrap();
+        assert!(backup_at(&dir.path().join("file/b"), "x", b"y", "1").is_err());
     }
 }
