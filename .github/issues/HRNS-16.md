@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:46Z
-updatedAt: 2026-11-29T08:59:37Z
-lastEditedAt: 2026-11-29T08:59:37Z
+updatedAt: 2026-11-29T11:53:57Z
+lastEditedAt: 2026-11-29T11:53:57Z
 closedAt: null
 ---
 
@@ -45,7 +45,7 @@ $ git tag -s v0.2.0 -F .agents/release/v0.2.0/annotation.txt && git tag -v v0.2.
   - [ ] M2: the summary is watched to the end; Esc detaches; a closed terminal does not stop it.
   - [ ] M3: a missing key and a broken prompt fail visibly with a retry command.
   - [ ] M4: `/rename` in Claude and in Codex gives the title; a title typed in the note survives.
-  - [ ] M5: a v0.1 note is read and upgraded; hand-edited sections survive.
+  - [ ] M5: a v0.1 note adapted by hand reads as a v0.2 note; hand-edited sections survive a new summary.
   - [ ] M6: `NO_COLOR`, `TERM=dumb`, a narrow terminal and `motion = false`.
   - [ ] M7: a Russian template gives Russian headings and the prompt records them.
 
