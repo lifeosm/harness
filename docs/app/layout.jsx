@@ -7,7 +7,7 @@ const body = Space_Grotesk({ subsets: ['latin'], weight: ['400', '500', '700'], 
 const mono = JetBrains_Mono({ subsets: ['latin'], weight: ['400', '700'], variable: '--font-mono', display: 'swap' })
 
 const title = 'harness — agents that learn from your real work'
-const description = 'A thin harness for Claude Code and Codex: v0.1.0 gives every session your verdict and keeps it as a note; causes and better rules, skills and prompts come next. Part of LifeOS.'
+const description = 'A thin harness for Claude Code and Codex: v0.2.0 gives every session your verdict and keeps it as a note; causes and better rules, skills and prompts come next. Part of LifeOS.'
 
 export const metadata = {
   title,

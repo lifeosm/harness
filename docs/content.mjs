@@ -1,6 +1,6 @@
 // The words of the page, kept apart from its effects. Everything here is
-// either true of Claude Code, Codex and harness v0.1.0 today, or marked as
-// planned: v0.1.0 marks sessions and keeps notes, nothing more.
+// either true of Claude Code, Codex and harness v0.2.0 today, or marked as
+// planned: v0.2.0 marks sessions and keeps notes, nothing more.
 
 export const signals = [
   'edit rejected',
@@ -113,24 +113,27 @@ export const engines = [
   },
 ]
 
-// A note of v0.1.0, on a made-up session.
+// A note of v0.2.0, on a made-up session.
 export const record = [
-  ['session', 'codex-019a7f3e-…-e1c4'],
+  ['session', 'harness with codex resume 019a7f3e-…-e1c4'],
   ['title', 'go.octolab.org hub'],
   ['project', '@Development://hub'],
   ['result', 'failure'],
   ['why', 'the tests were not run'],
   ['threads', '2 · subagent, codex exec'],
-  ['summary', 'gpt-6-luna · store: false'],
+  ['summary', 'gpt-6-luna · store: false · 58k in, 1.9k out'],
 ]
 
-// The command line of v0.1.0, on made-up sessions.
+// The command line of v0.2.0, on made-up sessions: what the verdict card
+// and the summary leave in the scrollback.
 export const terminal = [
   { cmd: 'harness with codex' },
   { out: '… the session, as without harness …' },
-  { out: 'harness · go.octolab.org hub · @Development://hub' },
-  { out: 'Result success / failure / [wip]: f', tone: 'warn' },
-  { out: 'Why (optional): the tests were not run', tone: 'warn' },
+  { out: '◢ harness · ✘ failure · go.octolab.org hub · saved', tone: 'warn' },
+  { out: '┗ why: the tests were not run', tone: 'warn' },
+  { out: 'harness with codex resume 019a7f3e-5c2d-7b41-9e0a-3d6f8b2ce1c4' },
+  { out: '◢ harness · ✘ failure · go.octolab.org hub' },
+  { out: '┗ summary written in 1:12 · 58k in, 1.9k out', tone: 'ok' },
   { cmd: 'harness wip' },
   { out: '2026-11-28 17:10    claude-9b2d41f0  @Development://harness' },
   { out: '2026-11-27 21:42  · codex-01a2c8e7   @Mindset' },
@@ -142,7 +145,7 @@ export const phases = [
   { n: '00', title: 'Foundation', text: 'This site and the plan. Do one thing today: raise cleanupPeriodDays, so Claude Code keeps transcripts past 30 days.' },
   { n: '01', title: 'Core', text: 'Shipped in v0.1.0: a note per session in your Logbook, with your verdict, the context a review needs and a short summary.' },
   { n: '02', title: 'Hooks', text: 'Shipped in v0.1.0: one hook for both agents, inert until a session starts through harness with, which asks for the verdict when the agent exits.' },
-  { n: '03', title: 'WIP board', text: 'harness wip lists the sessions in progress already. Next: their resume commands, and the sessions a renamed folder lost.', state: 'now' },
+  { n: '03', title: 'WIP board', text: 'harness wip lists the sessions in progress, and since v0.2.0 every note keeps the command that resumes it. Next: the sessions a renamed folder lost.', state: 'now' },
   { n: '04', title: 'Auto marks', text: 'Layered signals: rejected edits and corrections, git state, then an opt-in daily judge for the rest, with its confidence.' },
   { n: '05', title: 'Review', text: 'A local queue to confirm marks in minutes a week, and the success rate per agent, project and cause.' },
   { n: '06', title: 'Self-improvement', text: 'Failures grouped by cause become proposed edits to rules, skills and prompts, each measured afterwards.' },
