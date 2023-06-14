@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T08:41:37Z
-updatedAt: 2026-11-29T11:15:30Z
-lastEditedAt: 2026-11-29T11:15:30Z
-closedAt: null
+updatedAt: 2026-11-29T12:58:41Z
+lastEditedAt: 2026-11-29T12:57:26Z
+closedAt: 2026-11-29T12:58:41Z
 ---
 
 # note: keep the agent's resume command in session
@@ -41,10 +41,10 @@ $ harness mark s "harness with claude --resume 52a9bd98-b54a-4d25-a1d6-6677410a1
 
 ## Acceptance criteria
 
-- [ ] New notes hold `harness with <agent>` and the agent's own resume arguments with the full id and no mode flags; the value is a valid shell command that a script can run and extend; old notes keep `claude-<uuid>` until harness writes them for another reason.
-- [ ] Lookups keep using the file name; `harness mark` and `harness summarize` also accept the pasted value.
-- [ ] Investigation, before code: whether a Claude or Codex session resumes from another directory is checked against their documentation and by hand, with the versions and the date; README says it, and the receipt of the card prints the `cd` when it is needed.
-- [ ] A session resumed this way lands in the same note and is asked about again with its current result as the default.
+- [x] New notes hold `harness with <agent>` and the agent's own resume arguments with the full id and no mode flags; the value is a valid shell command that a script can run and extend. The notes of v0.1 were adapted by hand ([[HRNS-10]]), and harness carries no code for them. (Amended on 2026-11-29, D21 of [the v0.2.0 report](../reports/20261129T103625Z.md): old notes were to keep `claude-<uuid>` until harness wrote them again.)
+- [x] Lookups keep using the file name; `harness mark` and `harness summarize` also accept the pasted value.
+- [x] Investigation, before code: whether a Claude or Codex session resumes from another directory is checked against their documentation and by hand, with the versions and the date; README says it, and the receipt of the card prints the `cd` when it is needed.
+- [x] A session resumed this way lands in the same note and is asked about again with its current result as the default.
 
 ## Investigation
 
@@ -57,3 +57,9 @@ Checked on 2026-11-29 with Claude Code 2.1.332 and codex-cli 0.172.0 (openai/cod
 ## Out of scope
 
 Recording the permission mode or other launch flags; a `harness resume <key>` command that finds the directory by itself.
+
+<!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/14#issuecomment-7256175143
+Shipped in v0.2.0: https://github.com/lifeosm/harness/releases/tag/v0.2.0
+
+One criterion is amended to what shipped: harness carries no code for the notes of v0.1. Codex resumed from another directory, where the TUI asks which to use, is still a manual check of #16.
+-->

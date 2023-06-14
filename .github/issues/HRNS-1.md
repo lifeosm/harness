@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-28T17:22:47Z
-updatedAt: 2026-11-28T17:22:48Z
-lastEditedAt: null
-closedAt: null
+updatedAt: 2026-11-29T12:57:58Z
+lastEditedAt: 2026-11-29T12:57:13Z
+closedAt: 2026-11-29T12:57:58Z
 ---
 
 # cli: mark sessions and keep them as notes in the Logbook
@@ -42,15 +42,21 @@ $ harness mark success 8a7c
 
 ## Acceptance criteria
 
-- [ ] `harness init` creates `~/.config/harness/config.toml` with proposed project aliases, the Logbook with the Sparkle top level and the `Session` template, and installs the hooks into Claude Code and Codex with a backup of each settings file.
-- [ ] Without the launcher token the hooks do nothing; `HARNESS=off` turns them off.
-- [ ] `harness with claude|codex [args]` asks for the result after the agent exits, Enter keeps the current one, failure asks why; the exit code of the agent is kept.
-- [ ] The root session gets one note on its first finished turn; subagents and nested `claude -p`, `codex exec` and `--resume` runs become its `threads`.
-- [ ] The frontmatter holds `uid`, `title`, `project`, `session`, `result`; the rest is in a `json` block with the schema `harness/session@1`.
-- [ ] A marked session gets a title and sections from one model in the background (OpenAI Responses with `store: false`, or Anthropic); the headings and their language come from the `Session` template; a failed summary is retried without asking again.
-- [ ] Hand edits survive: an existing note, a given verdict, a title set by hand and sections edited by hand are not overwritten.
-- [ ] `tests/e2e.sh` passes against the real `claude` and `codex` on temporary configs.
+- [x] `harness init` creates `~/.config/harness/config.toml` with proposed project aliases, the Logbook with the Sparkle top level and the `Session` template, and installs the hooks into Claude Code and Codex with a backup of each settings file.
+- [x] Without the launcher token the hooks do nothing; `HARNESS=off` turns them off.
+- [x] `harness with claude|codex [args]` asks for the result after the agent exits, Enter keeps the current one, failure asks why; the exit code of the agent is kept.
+- [x] The root session gets one note on its first finished turn; subagents and nested `claude -p`, `codex exec` and `--resume` runs become its `threads`.
+- [x] The frontmatter holds `uid`, `title`, `project`, `session`, `result`; the rest is in a `json` block with the schema `harness/session@1`. (Amended on 2026-11-29: since v0.2.0 a sixth field, `harness`, holds the version that created the note, and `session` holds the resume command, [[HRNS-14]].)
+- [x] A marked session gets a title and sections from one model in the background (OpenAI Responses with `store: false`, or Anthropic); the headings and their language come from the `Session` template; a failed summary is retried without asking again. (Amended on 2026-11-29: since v0.2.0 only a transient failure, a network error, 429, 5xx or the deadline, is retried by itself; any other waits for a new verdict or `harness summarize <id>`.)
+- [x] Hand edits survive: an existing note, a given verdict, a title set by hand and sections edited by hand are not overwritten.
+- [x] `tests/e2e.sh` passes against the real `claude` and `codex` on temporary configs.
 
 ## Out of scope
 
 Causes of failures, the weekly review of rules, the success rate, sessions started from the desktop apps and IDEs.
+
+<!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/1#issuecomment-7256172738
+Shipped in v0.1.0: https://github.com/lifeosm/harness/releases/tag/v0.1.0
+
+Checked against v0.2.0 on 2026-11-29. Two criteria are amended to what v0.2.0 changed: the `harness` field and the resume command in the frontmatter, and which failed summaries retry by themselves.
+-->

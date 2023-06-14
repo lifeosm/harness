@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-28T17:22:57Z
-updatedAt: 2026-11-28T17:22:57Z
-lastEditedAt: null
-closedAt: null
+updatedAt: 2026-11-29T12:58:15Z
+lastEditedAt: 2026-11-29T12:57:36Z
+closedAt: 2026-11-29T12:58:15Z
 ---
 
 # release: publish the CLI with GoReleaser to the Homebrew tap
@@ -37,12 +37,18 @@ harness 0.1.0
 
 ## Acceptance criteria
 
-- [ ] `.goreleaser.yml` builds the binary for darwin arm64 and amd64 with the Rust builder, packs `harness_X.Y.Z_darwin-<arch>.tar.gz` with `LICENSE` and writes `checksums.txt`.
-- [ ] `cd.yml` runs on a tag, refuses a tag whose version differs from `Cargo.toml` or which has no release note, and publishes the GitHub release with the note's title and body.
-- [ ] The formula `Formula/harness.rb` goes to `octolab/homebrew-tap` with a token of the OctoLab Releaser App; its test runs `harness --version`.
-- [ ] `doctor.yml` mints the tap token from the App, so a broken App or secret shows up before a tag.
-- [ ] `x-release` in `.github/settings.json` describes the tag pattern and the place of the notes.
+- [x] `.goreleaser.yml` builds the binary for darwin arm64 and amd64 with the Rust builder, packs `harness_X.Y.Z_darwin-<arch>.tar.gz` with `LICENSE` and writes `checksums.txt`.
+- [x] `cd.yml` runs on a tag, refuses a tag whose version differs from `Cargo.toml` or which has no release note, and publishes the GitHub release with the note's title and body.
+- [x] The formula `Formula/harness.rb` goes to `octolab/homebrew-tap` with a token of the OctoLab Releaser App; its test runs `harness --version`.
+- [x] `doctor.yml` mints the tap token from the App, so a broken App or secret shows up before a tag.
+- [x] `x-release` in `.github/settings.json` describes the tag pattern and the place of the notes.
 
 ## Out of scope
 
 Linux builds, signing and notarization of the binary, a prerelease channel.
+
+<!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/3#issuecomment-7256176599
+Shipped in v0.1.0: https://github.com/lifeosm/harness/releases/tag/v0.1.0
+
+The tap got 0.1.0, 0.1.1 and 0.2.0 from the OctoLab Releaser App, each commit verified. `doctor.yml` has not run yet: its first scheduled run is on 2026-11-30 at 06:00 UTC, watched in `.github/self-control.md`.
+-->

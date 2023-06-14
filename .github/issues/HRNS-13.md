@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T08:41:33Z
-updatedAt: 2026-11-29T11:15:28Z
-lastEditedAt: 2026-11-29T11:15:28Z
-closedAt: null
+updatedAt: 2026-11-29T12:58:37Z
+lastEditedAt: 2026-11-29T12:57:24Z
+closedAt: 2026-11-29T12:58:37Z
 ---
 
 # note: take the title from the session's name before the model's
@@ -37,12 +37,12 @@ title: Sandbox and Solver move
 
 ## Acceptance criteria
 
-- [ ] Investigation, before code: the `custom-title` record of Claude Code and the Codex name index are checked against their documentation and source, with the versions and the date written in the issue; the documentation calls the Claude transcript format internal, so the reader is built to fail quietly.
-- [ ] Claude Code: the latest `custom-title` record of the transcript is the session's name; a missing or unknown format falls back silently.
-- [ ] Codex: the latest entry for the thread in `$CODEX_HOME/session_index.jsonl` (`id`, `thread_name`, `updated_at`; checked in openai/codex `rust-v0.172.0`) is the session's name; harness reads it without SQLite. Codex can name a thread itself, so the name is recorded as the saved session name, not as the human's.
-- [ ] The note keeps where its title came from; a title or H1 the human changed is never overwritten; a later `/rename` replaces only a title harness set.
-- [ ] The summary model's title is used only when there is neither.
-- [ ] Fixtures cover repeated renames, no rename, and a Codex index without the thread.
+- [x] Investigation, before code: the `custom-title` record of Claude Code and the Codex name index are checked against their documentation and source, with the versions and the date written in the issue; the documentation calls the Claude transcript format internal, so the reader is built to fail quietly.
+- [x] Claude Code: the latest `custom-title` record of the transcript is the session's name; a missing or unknown format falls back silently.
+- [x] Codex: the latest entry for the thread in `$CODEX_HOME/session_index.jsonl` (`id`, `thread_name`, `updated_at`; checked in openai/codex `rust-v0.172.0`) is the session's name; harness reads it without SQLite. Codex can name a thread itself, so the name is recorded as the saved session name, not as the human's.
+- [x] The note keeps where its title came from; a title or H1 the human changed is never overwritten; a later `/rename` replaces only a title harness set.
+- [x] The summary model's title is used only when there is neither.
+- [x] Fixtures cover repeated renames, no rename, and a Codex index without the thread.
 
 ## Investigation
 
@@ -54,3 +54,7 @@ Checked on 2026-11-29 with Claude Code 2.1.332 and codex-cli 0.172.0 (openai/cod
 ## Out of scope
 
 Renaming the session in the agent from harness; editing the title in the card.
+
+<!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/13#issuecomment-7256174708
+Shipped in v0.2.0: https://github.com/lifeosm/harness/releases/tag/v0.2.0
+-->

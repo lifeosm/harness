@@ -17,6 +17,12 @@ is proven or moved into an issue.
   directory (the TUI asks which to use) and SIGTERM during the card (it leaves
   the terminal raw, a known limit). What fails becomes an issue.
 
+- [ ] **On 2026-11-30 after 06:00 UTC**: the first scheduled run of
+  `doctor.yml` is green (`gh run list -w doctor.yml -L 1`); until then it has
+  never run, and [HRNS-3](issues/HRNS-3.md) is closed on its design. If it
+  fails, the App or its secrets cannot write to the tap: fix it before the next
+  tag, or file an issue.
+
 ## Decisions waiting
 
 - [ ] **Before planning v0.3.0**: review the visual report "harness v0.2.0:
@@ -26,3 +32,14 @@ is proven or moved into an issue.
   empty summary locks and the prompt copies. What is not accepted becomes an
   issue; the decisions D1–D21 are in
   [the v0.2.0 report](reports/20261129T103625Z.md).
+
+## Follow-ups without an issue
+
+- [ ] **When planning v0.3.0**: bound the log and the session records. Agreed
+  on 2026-11-29 for v0.3: `harness.log` is capped with one `.1` copy, checked
+  at launch and never in a hook; a session record in `sessions/` goes only when
+  its note exists and its launch ended more than N days ago, and a resumed
+  thread still links to its root (a test proves it); the summary locks stay;
+  `prompts/<sha>.md` goes when no note names its sha. It becomes an issue of
+  v0.3.0 together with [HRNS-6](issues/HRNS-6.md) for the backups; if it is
+  dropped, the reason goes here before the item does.

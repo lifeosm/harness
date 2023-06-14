@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:41:46Z
-updatedAt: 2026-11-29T11:53:57Z
-lastEditedAt: 2026-11-29T11:53:57Z
+updatedAt: 2026-11-29T12:57:31Z
+lastEditedAt: 2026-11-29T12:57:31Z
 closedAt: null
 ---
 
@@ -36,9 +36,9 @@ $ git tag -s v0.2.0 -F .agents/release/v0.2.0/annotation.txt && git tag -v v0.2.
 
 ## Acceptance criteria
 
-- [ ] Done in this order (data first, HRNS-8 and HRNS-9 not in parallel): [[HRNS-10]], [[HRNS-14]], [[HRNS-9]], [[HRNS-8]], [[HRNS-12]], [[HRNS-11]], [[HRNS-13]], [[HRNS-15]].
-- [ ] The note `docs/changelog/v0.2.0.md`, titled `v0.2.0 — A clear finish.`, says only what users get.
-- [ ] `chore(release): prepare v0.2.0` sets the version, adds the note and brings the site, README and AGENTS.md in line.
+- [x] Done in this order (data first, HRNS-8 and HRNS-9 not in parallel): [[HRNS-10]], [[HRNS-14]], [[HRNS-9]], [[HRNS-8]], [[HRNS-12]], [[HRNS-11]], [[HRNS-13]], [[HRNS-15]].
+- [x] The note `docs/changelog/v0.2.0.md`, titled `v0.2.0 — A clear finish.`, says only what users get.
+- [x] `chore(release): prepare v0.2.0` sets the version, adds the note and brings the site, README and AGENTS.md in line.
 - [ ] `cargo test`, clippy and `tests/e2e.sh` with a key pass on the candidate commit.
 - [ ] The manual scenarios pass in a real terminal, each recorded with the date and the build:
   - [ ] M1: success and failure in the card; Esc and Ctrl-C leave the note as it was.

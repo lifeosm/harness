@@ -1,0 +1,51 @@
+---
+code: HRNS-20
+id: I_kwDOV_KtYs8AAAABjhlWiw
+databaseId: 6678992523
+number: 20
+url: https://github.com/lifeosm/harness/issues/20
+title: "init: never overwrite an earlier backup"
+issueType: Bug
+labels: []
+assignees:
+  - kamilsk
+milestone: null
+parent: null
+issueFields: {}
+state: OPEN
+stateReason: null
+duplicateOf: null
+createdAt: 2026-11-29T12:58:57Z
+updatedAt: 2026-11-29T12:58:58Z
+lastEditedAt: null
+closedAt: null
+---
+
+# init: never overwrite an earlier backup
+
+## Problem
+
+Before it writes `~/.claude/settings.json`, `~/.codex/hooks.json` or the config, harness copies the old file to `backups/<file>.<stamp>` in its state directory. The stamp has a resolution of one second, and the copy is written over any file of that name, so two writes of the same file within one second keep only the later copy: the state before the first write, the way back, is lost.
+
+## PoC
+
+```bash
+$ harness hooks uninstall && harness hooks install
+$ ls ~/.local/state/harness/backups/ | grep settings.json
+settings.json.20261129T130512    # one copy: the file as it was before uninstall is gone
+```
+
+## Expected behavior
+
+Every write leaves its own copy, and no copy is ever replaced by a later one.
+
+## Acceptance criteria
+
+- [ ] Two writes of the same file within one second leave two distinct copies; tests cover the settings files and the config.
+- [ ] A copy is created only where no file exists, so an earlier copy is never overwritten.
+- [ ] A copy holds the exact bytes of the file it was taken from, and its name says which file that is.
+- [ ] A copy that cannot be written leaves the file it was to protect unchanged, and harness says why.
+
+## Out of scope
+
+How many copies are kept, listing them and bringing one back ([[HRNS-6]]).

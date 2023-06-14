@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T08:41:24Z
-updatedAt: 2026-11-29T08:41:25Z
-lastEditedAt: null
-closedAt: null
+updatedAt: 2026-11-29T12:58:22Z
+lastEditedAt: 2026-11-29T12:57:18Z
+closedAt: 2026-11-29T12:58:22Z
 ---
 
 # summary: cut long dialogues by turns and say what the model cannot see
@@ -39,12 +39,18 @@ The summary sees only the dialogue: the human's and the agent's text, without to
 
 ## Acceptance criteria
 
-- [ ] The limit is a setting, `[summary] limit_bytes`, default 300 000, and every message about it says bytes.
-- [ ] Over the limit, every human turn is kept whole; long assistant turns are shortened to their beginning and end, oldest first; only then whole assistant turns are removed from the middle. The marker names what was removed.
-- [ ] A single message longer than the limit is cut on a character boundary and keeps its role.
-- [ ] The prompt says that tool calls and their results are not in the transcript, and that actions are reported as the agent's account.
-- [ ] Tests cover Cyrillic, emoji, a dialogue just under and just over the limit, and a single oversized message.
+- [x] The limit is a setting, `[summary] limit_bytes`; unset, it is the model's own: 800 000 for `gpt-6-luna`, 200 000 for `claude-haiku-5-5`, 300 000 for the others, less what a prompt file over 4096 bytes takes; it is never below 4096; every message about it says bytes. (Amended on 2026-11-29: the default was one 300 000 for every model.)
+- [x] Over the limit, every human turn is kept whole; long assistant turns are shortened to their beginning and end, oldest first; only then whole assistant turns are removed from the middle out. When that is not enough, the marks of what was removed shrink, from the full count to `[…]` to none; only when the human's turns alone do not fit are the longest turns cut to their ends, each keeping its role. (Amended on 2026-11-29 to what shipped, D11 of [the v0.2.0 report](../reports/20261129T103625Z.md).)
+- [x] A single message longer than the limit is cut on a character boundary and keeps its role.
+- [x] The prompt says that tool calls and their results are not in the transcript, and that actions are reported as the agent's account.
+- [x] Tests cover Cyrillic, emoji, a dialogue just under and just over the limit, and a single oversized message.
 
 ## Out of scope
 
 Map-reduce over chunks; a ledger of tool calls; subagent transcripts; a lower default effort. They wait for a month of `input` and `usage` data (HRNS-10).
+
+<!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/11#issuecomment-7256173765
+Shipped in v0.2.0: https://github.com/lifeosm/harness/releases/tag/v0.2.0
+
+Two criteria are amended to what shipped: the limit is sized to the model, and the cut shrinks its marks before it touches the human's turns.
+-->
