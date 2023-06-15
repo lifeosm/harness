@@ -11,10 +11,15 @@ pub fn home() -> PathBuf {
 
 /// Expands a leading `~` to the home directory.
 pub fn expand(s: &str) -> PathBuf {
+    expand_in(&home(), s)
+}
+
+/// Expands a leading `~` to `home`.
+pub fn expand_in(home: &Path, s: &str) -> PathBuf {
     if s == "~" {
-        home()
+        home.to_path_buf()
     } else if let Some(rest) = s.strip_prefix("~/") {
-        home().join(rest)
+        home.join(rest)
     } else {
         PathBuf::from(s)
     }
@@ -124,6 +129,8 @@ mod tests {
 
     #[test]
     fn expand_and_abbrev_round_trip() {
+        // HOME is set by tests that hold the environment lock.
+        let _env = crate::testkit::env();
         let p = expand("~/Reflection/Logbook");
         assert!(p.is_absolute());
         assert_eq!(abbrev(&p), "~/Reflection/Logbook");

@@ -118,7 +118,11 @@ fn sgr_bg(a: Accent, tier: Tier) -> String {
 
 /// `text` as a badge: dark text on the accent; brackets without colour.
 pub fn badge(text: &str, a: Accent) -> String {
-    let m = mode();
+    badge_in(mode(), text, a)
+}
+
+/// `badge` in a given mode. Both forms take the same cells.
+pub fn badge_in(m: Mode, text: &str, a: Accent) -> String {
     if m.tier == Tier::None {
         return format!("[{text}]");
     }
@@ -127,11 +131,20 @@ pub fn badge(text: &str, a: Accent) -> String {
 
 /// Dim text in the terminal's own colour.
 pub fn dim(text: &str) -> String {
-    if mode().tier == Tier::None {
+    dim_in(mode(), text)
+}
+
+pub fn dim_in(m: Mode, text: &str) -> String {
+    if m.tier == Tier::None {
         text.to_string()
     } else {
         format!("\x1b[2m{text}\x1b[22m")
     }
+}
+
+/// `1 rule`, `3 rules`, `0 rules`.
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 pub fn verdict_accent(result: &str) -> Accent {
@@ -156,7 +169,14 @@ pub fn verdict(result: &str) -> String {
 }
 
 fn pick(unicode: &'static str, ascii: &'static str) -> &'static str {
-    if mode().unicode { unicode } else { ascii }
+    mode().pick(unicode, ascii)
+}
+
+impl Mode {
+    /// The Unicode form, or its ASCII stand-in.
+    pub fn pick(self, unicode: &'static str, ascii: &'static str) -> &'static str {
+        if self.unicode { unicode } else { ascii }
+    }
 }
 
 /// The mark of harness, the corner of the site's logo.
@@ -225,7 +245,7 @@ pub fn width(s: &str) -> usize {
     strip_sgr(s).width()
 }
 
-fn strip_sgr(s: &str) -> String {
+pub fn strip_sgr(s: &str) -> String {
     let mut out = String::new();
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -316,6 +336,9 @@ mod tests {
         assert_eq!(tokens(950), "950");
         assert_eq!(clock(75_000), "1:15");
         assert_eq!(clock(3_723_000), "1:02:03");
+        assert_eq!(count(1, "alias", "aliases"), "1 alias");
+        assert_eq!(count(0, "alias", "aliases"), "0 aliases");
+        assert_eq!(count(142, "alias", "aliases"), "142 aliases");
     }
 
     #[test]

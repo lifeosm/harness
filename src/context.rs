@@ -88,6 +88,8 @@ mod tests {
 
     #[test]
     fn hashes_project_rules_on_the_way_down() {
+        // HOME is set by tests that hold the environment lock.
+        let _env = crate::testkit::env();
         let dir = tempfile::tempdir().unwrap();
         let sub = dir.path().join("repo/docs");
         std::fs::create_dir_all(&sub).unwrap();

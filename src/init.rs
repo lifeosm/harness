@@ -9,9 +9,10 @@ use serde_json::{Map, Value, json};
 
 use crate::config::{self, Config, Rule};
 use crate::paths;
-use crate::report::{Edit, State};
+use crate::report::{self, Edit, Row, State, Step};
 use crate::state;
 use crate::template;
+use crate::ui;
 
 const SECTIONS: [(&str, &str, &str); 7] = [
     (
@@ -52,45 +53,268 @@ pub const EVENTS: [&str; 3] = ["SessionStart", "Stop", "SubagentStart"];
 /// The name `/hooks` in Codex shows for each hook, and the spinner text in Claude Code.
 pub const STATUS: &str = "LifeOS Harness";
 
+/// What `harness init` reads and writes, and how it draws.
+pub struct Ctx {
+    pub home: PathBuf,
+    pub fetch: PathBuf,
+    pub config: PathBuf,
+    pub agents: [(&'static str, PathBuf); 2],
+    /// The harness the hook commands run, or why there is none.
+    pub bin: std::result::Result<String, String>,
+    /// Whether to install the hooks; `--no-hooks` only checks them.
+    pub hooks: bool,
+    pub yes: bool,
+    pub mode: ui::Mode,
+}
+
+/// The terminal `harness init` talks to; tests talk instead.
+pub trait Term {
+    /// Whether a human can answer: stdin is a terminal.
+    fn interactive(&self) -> bool;
+    fn line(&mut self, s: &str);
+    /// Shows `prompt` and reads yes or no; Enter gives `default`.
+    fn confirm(&mut self, prompt: &str, default: bool) -> Result<bool>;
+    /// Whether a key for `provider` is stored or set.
+    fn has_key(&self, provider: &str) -> bool;
+}
+
+struct Console;
+
+impl Term for Console {
+    fn interactive(&self) -> bool {
+        std::io::stdin().is_terminal()
+    }
+
+    fn line(&mut self, s: &str) {
+        println!("{s}");
+    }
+
+    fn confirm(&mut self, prompt: &str, default: bool) -> Result<bool> {
+        let mut out = std::io::stdout();
+        write!(out, "{prompt}")?;
+        out.flush()?;
+        let mut s = String::new();
+        std::io::stdin().lock().read_line(&mut s)?;
+        let a = s.trim().to_lowercase();
+        Ok(if a.is_empty() { default } else { a.starts_with('y') })
+    }
+
+    fn has_key(&self, provider: &str) -> bool {
+        crate::keys::source(provider).is_some()
+    }
+}
+
 pub fn run(yes: bool, no_hooks: bool) -> Result<()> {
-    let path = paths::config_file();
-    let proposal = propose(&paths::home(), &fetch_toml());
-    if path.exists() {
-        update_config(&path, &proposal, yes)?;
-    } else {
-        let n = proposal.rules.len() + proposal.aliases.len();
-        let take = yes
-            || (std::io::stdin().is_terminal() && {
-                print_proposal(&proposal, &[]);
-                confirm(&format!("Use these {n} project names?"), true)?
-            });
-        let text = if take {
-            config::template(&proposal.rules, &proposal.aliases, &BTreeMap::new())
-        } else {
-            config::template(&[], &BTreeMap::new(), &proposal.aliases)
-        };
-        paths::write_atomic(&path, &text)?;
-        let (r, a) = if take {
-            (proposal.rules.len(), proposal.aliases.len())
-        } else {
-            (0, 0)
-        };
-        println!("config   {} ({r} rules, {a} aliases)", paths::abbrev(&path));
-    }
-    let cfg = Config::load()?;
+    let ctx = Ctx {
+        home: paths::home(),
+        fetch: fetch_toml(),
+        config: paths::config_file(),
+        agents: settings(),
+        bin: hook_bin().map_err(|e| format!("{e:#}")),
+        hooks: !no_hooks,
+        yes,
+        mode: ui::mode(),
+    };
+    execute(&ctx, &mut Console)
+}
+
+/// `harness init`: an ask block when there is a decision, a result block,
+/// and a next block of the steps harness checked are still open.
+pub fn execute(ctx: &Ctx, term: &mut dyn Term) -> Result<()> {
+    let m = ctx.mode;
+    term.line(&report::header(m, "init"));
+    term.line("");
+    let mut shown = Vec::new();
+    let mut rows = vec![match config_step(ctx, term, &mut shown) {
+        Ok(r) => r,
+        Err(e) => Row::new("config", State::Failed, paths::abbrev(&ctx.config)).loud("error", format!("{e:#}")),
+    }];
+    let cfg = match Config::load_from(&ctx.config) {
+        Ok(c) => c,
+        Err(e) => {
+            if rows[0].state != State::Failed {
+                rows[0] = Row::new("config", State::Failed, paths::abbrev(&ctx.config)).loud("error", format!("{e:#}"));
+            }
+            return finish(term, m, &rows, &[]);
+        }
+    };
     for problem in cfg.check() {
-        println!("config   {problem}");
+        if !shown.contains(&problem) {
+            rows[0] = rows[0].clone().loud("problem", problem);
+        }
     }
-    let made = logbook(&cfg.memory_dir())?;
-    println!("logbook  {} ({made} files created)", paths::abbrev(&cfg.memory_dir()));
-    if !no_hooks {
-        install()?;
+    let memory = paths::expand_in(&ctx.home, &cfg.memory);
+    rows.push(match logbook(&memory) {
+        Ok(0) => Row::new("logbook", State::Unchanged, paths::abbrev(&memory)),
+        Ok(n) => Row::new(
+            "logbook",
+            State::Created,
+            format!("{} · {}", paths::abbrev(&memory), ui::count(n, "file", "files")),
+        ),
+        Err(e) => Row::new("logbook", State::Failed, paths::abbrev(&memory)).loud("error", format!("{e:#}")),
+    });
+    let mut hooks = Vec::new();
+    if ctx.hooks {
+        hooks = install_all(&ctx.agents, &ctx.bin);
+        rows.extend(hooks.iter().map(hook_row));
     }
-    println!("\nNext:");
-    println!("  - run `/hooks` in Codex once and trust the harness hooks;");
-    println!("  - store a key: `harness key set openai` (or anthropic);");
-    println!("  - start a tracked session: `harness with claude` or `harness with codex`.");
+    let mut steps = Vec::new();
+    if !term.has_key(&cfg.summary.provider) {
+        steps.push(Step {
+            command: format!("harness key set {}", cfg.summary.provider),
+            why: "store a key for the summaries".into(),
+        });
+    }
+    let stale: Vec<&str> = ctx
+        .agents
+        .iter()
+        .filter(|(agent, path)| {
+            ctx.bin
+                .as_ref()
+                .is_ok_and(|b| check(agent, path, b) != Check::Installed)
+        })
+        .map(|(agent, _)| agent_name(agent))
+        .collect();
+    if !stale.is_empty() {
+        steps.push(Step {
+            command: "harness hooks install".into(),
+            why: format!("the hooks of {} are missing or out of date", stale.join(" and ")),
+        });
+    }
+    steps.extend(codex_review(&hooks));
+    steps.push(Step {
+        command: "harness with claude".into(),
+        why: "start a tracked session (or `harness with codex`)".into(),
+    });
+    finish(term, m, &rows, &steps)
+}
+
+/// Prints the result and next blocks; a failed row fails the command.
+fn finish(term: &mut dyn Term, m: ui::Mode, rows: &[Row], steps: &[Step]) -> Result<()> {
+    for l in report::rows(m, rows) {
+        term.line(&l);
+    }
+    if !steps.is_empty() {
+        term.line("");
+        for l in report::next(m, steps) {
+            term.line(&l);
+        }
+    }
+    let failed = rows.iter().filter(|r| r.state == State::Failed).count();
+    if failed > 0 {
+        bail!("{} failed; see above", ui::count(failed, "step", "steps"));
+    }
     Ok(())
+}
+
+/// Writes a new config, or offers the proposal to the one there.
+fn config_step(ctx: &Ctx, term: &mut dyn Term, shown: &mut Vec<String>) -> Result<Row> {
+    let proposal = propose(&ctx.home, &ctx.fetch);
+    if ctx.config.exists() {
+        return update_config(ctx, term, &proposal, shown);
+    }
+    let names = names(proposal.rules.len(), proposal.aliases.len());
+    let empty = proposal.rules.is_empty() && proposal.aliases.is_empty();
+    let take = ctx.yes
+        || empty
+        || (term.interactive() && {
+            let title = format!("Project names · {} (new)", paths::abbrev(&ctx.config));
+            let would = config::template(&proposal.rules, &proposal.aliases, &BTreeMap::new());
+            let problems = toml::from_str::<Config>(&would).map(|c| c.check()).unwrap_or_default();
+            ask(
+                term,
+                ctx.mode,
+                &title,
+                &proposal_items(ctx.mode, &proposal, &[], &problems),
+            )?;
+            shown.extend(problems);
+            let q = "Use them? Without a yes, the aliases go in as comments and the rules are left out.";
+            let yes = term.confirm(&report::question(ctx.mode, q, true), true)?;
+            term.line("");
+            yes
+        });
+    let text = if take {
+        config::template(&proposal.rules, &proposal.aliases, &BTreeMap::new())
+    } else {
+        config::template(&[], &BTreeMap::new(), &proposal.aliases)
+    };
+    paths::write_atomic(&ctx.config, &text)?;
+    let row = Row::new("config", State::Created, paths::abbrev(&ctx.config));
+    Ok(if take {
+        row.sub("names", names)
+    } else {
+        row.sub("names", "none; the proposed aliases are there as comments")
+    })
+}
+
+/// Prints the ask block and a blank line before the question's answer is
+/// taken, so the result block starts apart from it.
+fn ask(term: &mut dyn Term, m: ui::Mode, title: &str, items: &[String]) -> Result<()> {
+    for l in report::ask(m, title, items) {
+        term.line(&l);
+    }
+    Ok(())
+}
+
+/// `3 rules, 1 alias`.
+fn names(rules: usize, aliases: usize) -> String {
+    match (rules, aliases) {
+        (0, a) => ui::count(a, "alias", "aliases"),
+        (r, 0) => ui::count(r, "rule", "rules"),
+        (r, a) => format!(
+            "{}, {}",
+            ui::count(r, "rule", "rules"),
+            ui::count(a, "alias", "aliases")
+        ),
+    }
+}
+
+/// How many entries of a list the ask block shows before it counts the rest.
+const SAMPLES: usize = 5;
+
+/// The items of the ask block: what is added and dropped, a few of each
+/// with a count of the rest, and the problems the result would have.
+fn proposal_items(m: ui::Mode, add: &Proposal, drop: &[(String, String)], problems: &[String]) -> Vec<String> {
+    let more = m.pick("…", "...");
+    let mut out = Vec::new();
+    let mut added: Vec<(String, String)> = add.rules.iter().map(|r| (r.alias.clone(), r.path.clone())).collect();
+    added.extend(add.aliases.iter().map(|(k, v)| (v.clone(), k.clone())));
+    let width = added
+        .iter()
+        .take(SAMPLES)
+        .map(|(a, _)| a.chars().count())
+        .chain(drop.iter().take(SAMPLES).map(|(_, a)| a.chars().count()))
+        .max()
+        .unwrap_or(0);
+    let line = |sign: &str, alias: &str, dir: &str| {
+        let pad = " ".repeat(width - alias.chars().count());
+        format!("  {sign} {alias}{pad}   {dir}")
+    };
+    if !added.is_empty() {
+        out.push(format!("add   {}", names(add.rules.len(), add.aliases.len())));
+        for (alias, dir) in added.iter().take(SAMPLES) {
+            out.push(line("+", alias, dir));
+        }
+        if added.len() > SAMPLES {
+            out.push(format!("  + {more} and {} more", added.len() - SAMPLES));
+        }
+    }
+    if !drop.is_empty() {
+        out.push(format!(
+            "drop  {} the rules give anyway; their names stay",
+            ui::count(drop.len(), "alias", "aliases")
+        ));
+        for (dir, alias) in drop.iter().take(SAMPLES) {
+            out.push(line("-", alias, dir));
+        }
+        if drop.len() > SAMPLES {
+            out.push(format!("  - {more} and {} more", drop.len() - SAMPLES));
+        }
+    }
+    for p in problems {
+        out.push(format!("check {p}"));
+    }
+    out
 }
 
 /// Project names harness proposes: rules for the folders that hold
@@ -192,24 +416,11 @@ pub fn propose(home: &Path, fetch: &Path) -> Proposal {
     p
 }
 
-fn print_proposal(p: &Proposal, drop: &[(String, String)]) {
-    for r in &p.rules {
-        println!("  + [[projects]] {} = {}", r.path, r.alias);
-    }
-    for (k, v) in &p.aliases {
-        println!("  + [aliases] {k} = {v}");
-    }
-    if !drop.is_empty() {
-        println!("  - {} explicit aliases a rule already gives, such as:", drop.len());
-        for (k, v) in drop.iter().take(5) {
-            println!("      {k} = {v}");
-        }
-    }
-}
-
 /// Offers the rules to a config that exists: what to add, and the explicit
-/// aliases a rule would give anyway. Nothing is written without a yes.
-fn update_config(path: &Path, proposal: &Proposal, yes: bool) -> Result<()> {
+/// aliases a rule would give anyway. Nothing is written without a yes, and
+/// the problems the result would have are shown before it is asked.
+fn update_config(ctx: &Ctx, term: &mut dyn Term, proposal: &Proposal, shown: &mut Vec<String>) -> Result<Row> {
+    let path = ctx.config.as_path();
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     let cfg = Config::load_from(path)?;
     let add = Proposal {
@@ -233,7 +444,7 @@ fn update_config(path: &Path, proposal: &Proposal, yes: bool) -> Result<()> {
     for (dir, alias) in &cfg.aliases {
         let mut without = after.clone();
         without.aliases.remove(dir);
-        let d = paths::expand(dir);
+        let d = paths::expand_in(&ctx.home, dir);
         if without
             .resolve(&d)
             .is_some_and(|m| m.rule.is_some() && &m.alias == alias)
@@ -242,24 +453,50 @@ fn update_config(path: &Path, proposal: &Proposal, yes: bool) -> Result<()> {
         }
     }
     if add.rules.is_empty() && add.aliases.is_empty() && drop.is_empty() {
-        println!("config   {} (kept)", paths::abbrev(path));
-        return Ok(());
+        return Ok(Row::new("config", State::Unchanged, paths::abbrev(path)));
     }
-    println!("config   {}: proposed project names", paths::abbrev(path));
-    print_proposal(&add, &drop);
-    let take = yes || (std::io::stdin().is_terminal() && confirm("Write them into the config?", false)?);
-    if !take {
-        println!(
-            "config   {} (kept; `harness init --yes` writes the proposal)",
-            paths::abbrev(path)
-        );
-        return Ok(());
-    }
-    let new = edit_config(&text, &add, &drop)?;
     let mut want = after;
     for (k, _) in &drop {
         want.aliases.remove(k);
     }
+    let added = (!add.rules.is_empty() || !add.aliases.is_empty()).then(|| names(add.rules.len(), add.aliases.len()));
+    let dropped = (!drop.is_empty()).then(|| ui::count(drop.len(), "alias", "aliases"));
+    // `add 3 rules, 1 alias; drop 142 aliases`, or what was done.
+    let say = |a: &str, d: &str, sep: &str| {
+        let parts: Vec<String> = [
+            added.as_ref().map(|x| a.replace('_', x)),
+            dropped.as_ref().map(|x| d.replace('_', x)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        parts.join(sep)
+    };
+    let take = if ctx.yes {
+        true
+    } else if term.interactive() {
+        let problems = want.check();
+        let title = format!("Project names · {}", paths::abbrev(path));
+        ask(
+            term,
+            ctx.mode,
+            &title,
+            &proposal_items(ctx.mode, &add, &drop, &problems),
+        )?;
+        shown.extend(problems);
+        let q = "Write this? The old config is kept as a backup.";
+        let yes = term.confirm(&report::question(ctx.mode, q, false), false)?;
+        term.line("");
+        yes
+    } else {
+        false
+    };
+    if !take {
+        return Ok(Row::new("config", State::Skipped, paths::abbrev(path))
+            .sub("proposal", say("add _", "drop _", "; "))
+            .sub("write it", "harness init --yes"));
+    }
+    let new = edit_config(&text, &add, &drop)?;
     let got = toml::from_str::<Config>(&new).context("the edited config does not parse")?;
     // Everything else must read exactly as before.
     if serde_json::to_value(&got)? != serde_json::to_value(&want)? {
@@ -268,15 +505,10 @@ fn update_config(path: &Path, proposal: &Proposal, yes: bool) -> Result<()> {
     let backup = paths::backup(&backups(), &file_name(path), text.as_bytes())
         .with_context(|| format!("back up {}; the config is left as it was", path.display()))?;
     paths::write_atomic(path, &new)?;
-    println!(
-        "config   {} ({} rules and {} aliases added, {} aliases dropped; the old one is {})",
-        paths::abbrev(path),
-        add.rules.len(),
-        add.aliases.len(),
-        drop.len(),
-        paths::abbrev(&backup)
-    );
-    Ok(())
+    let done = say("_ added", "_ dropped", ", ");
+    Ok(Row::new("config", State::Changed, done)
+        .sub("file", paths::abbrev(path))
+        .sub("backup", paths::abbrev(&backup)))
 }
 
 /// The config text with the rules before `[aliases]`, the new aliases at its
@@ -338,16 +570,6 @@ pub fn edit_config(text: &str, add: &Proposal, drop: &[(String, String)]) -> Res
 
 fn toml_str(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()
-}
-
-fn confirm(q: &str, default: bool) -> Result<bool> {
-    let mut err = std::io::stderr();
-    write!(err, "{q} {} ", if default { "[Y/n]" } else { "[y/N]" })?;
-    err.flush()?;
-    let mut s = String::new();
-    std::io::stdin().lock().read_line(&mut s)?;
-    let a = s.trim().to_lowercase();
-    Ok(if a.is_empty() { default } else { a.starts_with('y') })
 }
 
 /// Creates the top level of a Sparkle vault. Never overwrites a file.
@@ -518,19 +740,19 @@ fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>)
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".into(),
-        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+        Err(e) => return Err(e).with_context(|| format!("read {}", paths::abbrev(path))),
     };
-    let mut root: Value = serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+    let mut root: Value = serde_json::from_str(&text).with_context(|| format!("parse {}", paths::abbrev(path)))?;
     let before = root.clone();
     let obj = root
         .as_object_mut()
-        .with_context(|| format!("{} is not an object", path.display()))?;
+        .with_context(|| format!("{} is not an object", paths::abbrev(path)))?;
     // An empty `hooks` the file had stays; one this left empty goes.
     let had_empty = obj.get("hooks").and_then(Value::as_object).is_some_and(Map::is_empty);
     let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
     let hooks = hooks
         .as_object_mut()
-        .with_context(|| format!("hooks in {} is not an object", path.display()))?;
+        .with_context(|| format!("hooks in {} is not an object", paths::abbrev(path)))?;
     f(hooks)?;
     if hooks.is_empty() && !had_empty {
         obj.remove("hooks");
@@ -546,7 +768,7 @@ fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>)
     if path.exists() {
         backup = Some(
             paths::backup(&backups(), &file_name(path), text.as_bytes())
-                .with_context(|| format!("back up {}; it is left as it was", path.display()))?,
+                .with_context(|| format!("back up {}; it is left as it was", paths::abbrev(path)))?,
         );
     }
     paths::write_atomic(path, &new)?;
@@ -571,6 +793,8 @@ pub struct HookStep {
     pub backup: Option<PathBuf>,
     pub command: String,
     pub removed: usize,
+    /// Whether other hooks are left in the file after harness's went.
+    pub others: bool,
 }
 
 /// The settings file of each agent.
@@ -602,6 +826,7 @@ fn install_one(agent: &'static str, path: &Path, bin: &str) -> Result<HookStep> 
         backup: edit.backup,
         command,
         removed: 0,
+        others: true,
     })
 }
 
@@ -614,12 +839,14 @@ fn uninstall_one(agent: &'static str, path: &Path) -> Result<HookStep> {
         backup: None,
         command: String::new(),
         removed: 0,
+        others: false,
     };
     if !path.exists() {
         return Ok(step);
     }
     let edit = edit_json(path, |h| {
         step.removed = remove_hooks(h);
+        step.others = !h.is_empty();
         Ok(())
     })?;
     step.state = if edit.state == State::Unchanged {
@@ -641,28 +868,136 @@ fn hook_bin() -> Result<String> {
     Ok(s)
 }
 
-pub fn install() -> Result<()> {
-    let bin = hook_bin()?;
-    for (agent, path) in settings() {
-        let s = install_one(agent, &path, &bin)?;
-        println!("hooks    {} → {}", paths::abbrev(&s.path), s.command);
+/// How the harness hooks of one agent stand against what `install` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// Every event has its harness handler, as `install` would leave it.
+    Installed,
+    /// Some are there, but `install` would change them: a stale command,
+    /// say a versioned Cellar path, or an event without one.
+    Stale,
+    Missing,
+}
+
+/// Judges by the full definition: `install` would leave the file as it is.
+pub fn check(agent: &str, path: &Path, bin: &str) -> Check {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|_| "{}".into());
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return Check::Stale;
+    };
+    let hooks = v["hooks"].as_object().cloned().unwrap_or_default();
+    let ours = hooks
+        .values()
+        .flat_map(|g| g.as_array().cloned().unwrap_or_default())
+        .any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(is_ours)));
+    let mut after = hooks.clone();
+    add_hooks(&mut after, &format!("{bin} hook {agent}"));
+    if after == hooks {
+        Check::Installed
+    } else if ours {
+        Check::Stale
+    } else {
+        Check::Missing
     }
-    state::log("hooks installed");
-    Ok(())
+}
+
+fn agent_name(agent: &str) -> &'static str {
+    if agent == "codex" { "Codex" } else { "Claude Code" }
+}
+
+/// A step on the hooks of one agent, or the agent, its file and the error.
+type HookResult = std::result::Result<HookStep, (&'static str, PathBuf, String)>;
+
+/// Installs the hooks of every agent; one that fails leaves the others.
+fn install_all(agents: &[(&'static str, PathBuf); 2], bin: &std::result::Result<String, String>) -> Vec<HookResult> {
+    agents
+        .iter()
+        .map(|(agent, path)| match bin {
+            Ok(bin) => install_one(agent, path, bin).map_err(|e| (*agent, path.clone(), format!("{e:#}"))),
+            Err(e) => Err((*agent, path.clone(), e.clone())),
+        })
+        .collect()
+}
+
+fn hook_row(s: &HookResult) -> Row {
+    match s {
+        Ok(s) => {
+            let detail = format!("{:<11}  {}", agent_name(s.agent), paths::abbrev(&s.path));
+            let mut row = Row::new("hooks", s.state, detail);
+            if matches!(s.state, State::Created | State::Updated) {
+                row = row.sub("command", &s.command);
+            }
+            if s.state == State::Removed {
+                row = row.sub("handlers", s.removed.to_string());
+            }
+            if let Some(b) = &s.backup {
+                row = row.sub("backup", paths::abbrev(b));
+            }
+            row
+        }
+        Err((agent, path, e)) => Row::new(
+            "hooks",
+            State::Failed,
+            format!("{:<11}  {}", agent_name(agent), paths::abbrev(path)),
+        )
+        .loud("error", e),
+    }
+}
+
+/// Codex trusts a hook by its place and definition, and harness cannot read
+/// whether it does: a changed Codex file gets a line on `/hooks`.
+fn codex_review(steps: &[HookResult]) -> Option<Step> {
+    let s = steps.iter().flatten().find(|s| s.agent == "codex")?;
+    let why = match s.state {
+        State::Created | State::Updated => "in Codex: if it asks, review and trust the harness hooks",
+        State::Removed if s.others => "in Codex: the hooks after them moved, so it may ask to trust them again",
+        _ => return None,
+    };
+    Some(Step {
+        command: "/hooks".into(),
+        why: why.into(),
+    })
+}
+
+/// `harness hooks install|uninstall`: the result block, and `/hooks` when
+/// Codex may ask.
+fn hooks_command(
+    action: &str,
+    mode: ui::Mode,
+    term: &mut dyn Term,
+    agents: &[(&'static str, PathBuf); 2],
+    bin: &std::result::Result<String, String>,
+) -> Result<()> {
+    term.line(&report::header(mode, &format!("hooks {action}")));
+    term.line("");
+    let steps: Vec<HookResult> = if action == "install" {
+        install_all(agents, bin)
+    } else {
+        agents
+            .iter()
+            .map(|(agent, path)| uninstall_one(agent, path).map_err(|e| (*agent, path.clone(), format!("{e:#}"))))
+            .collect()
+    };
+    if steps.iter().flatten().any(|s| s.state.done()) {
+        state::log(&format!("hooks {action}"));
+    }
+    let rows: Vec<Row> = steps.iter().map(hook_row).collect();
+    let next: Vec<Step> = codex_review(&steps).into_iter().collect();
+    finish(term, mode, &rows, &next)
+}
+
+pub fn install() -> Result<()> {
+    let bin = hook_bin().map_err(|e| format!("{e:#}"));
+    hooks_command("install", ui::mode(), &mut Console, &settings(), &bin)
 }
 
 pub fn uninstall() -> Result<()> {
-    for (agent, path) in settings() {
-        let s = uninstall_one(agent, &path)?;
-        if s.state != State::Skipped {
-            println!("hooks    {} ({} removed)", paths::abbrev(&s.path), s.removed);
-        }
-    }
-    Ok(())
+    hooks_command("uninstall", ui::mode(), &mut Console, &settings(), &Err(String::new()))
 }
 
 pub fn status() -> Result<()> {
-    for path in [paths::claude_settings(), paths::codex_hooks()] {
+    let bin = hook_bin().ok();
+    for (agent, path) in settings() {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|_| "{}".into());
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let mut found = Vec::new();
@@ -682,7 +1017,16 @@ pub fn status() -> Result<()> {
         } else {
             found.join(", ")
         };
-        println!("hooks    {}: {list}", paths::abbrev(&path));
+        let stale = !found.is_empty()
+            && bin
+                .as_deref()
+                .is_some_and(|b| check(agent, &path, b) != Check::Installed);
+        let hint = if stale {
+            "; out of date, run `harness hooks install`"
+        } else {
+            ""
+        };
+        println!("hooks    {}: {list}{hint}", paths::abbrev(&path));
     }
     Ok(())
 }
@@ -942,6 +1286,406 @@ path = "~/Development/contrib/golang/tools"
         let mut want = vec![v0.to_string(), v1];
         want.sort();
         assert_eq!(copies, want, "two writes, two copies, each the exact bytes it replaced");
+    }
+
+    use crate::ui::{Mode, Tier};
+
+    const COLOUR: Mode = Mode {
+        tier: Tier::TrueColor,
+        unicode: true,
+    };
+    const NO_COLOR: Mode = Mode {
+        tier: Tier::None,
+        unicode: true,
+    };
+    const DUMB: Mode = Mode {
+        tier: Tier::None,
+        unicode: false,
+    };
+
+    /// A terminal that answers from a list and keeps what was shown.
+    struct Fake {
+        interactive: bool,
+        answers: Vec<bool>,
+        key: bool,
+        out: Vec<String>,
+    }
+
+    impl Term for Fake {
+        fn interactive(&self) -> bool {
+            self.interactive
+        }
+        fn line(&mut self, s: &str) {
+            self.out.push(s.to_string());
+        }
+        fn confirm(&mut self, prompt: &str, _default: bool) -> Result<bool> {
+            let a = self.answers.remove(0);
+            self.out.push(format!("{prompt}{}", if a { "y" } else { "n" }));
+            Ok(a)
+        }
+        fn has_key(&self, _: &str) -> bool {
+            self.key
+        }
+    }
+
+    /// A home of its own, with two checkouts and a vault; HOME points to it
+    /// while the environment lock is held.
+    struct Home {
+        _env: std::sync::MutexGuard<'static, ()>,
+        dir: tempfile::TempDir,
+        old: Option<std::ffi::OsString>,
+    }
+
+    impl Home {
+        fn new() -> Home {
+            let env = crate::testkit::env();
+            let dir = tempfile::tempdir().unwrap();
+            let old = std::env::var_os("HOME");
+            let h = dir.path().join("home");
+            for d in [
+                "Development/public/me/x/.git",
+                "Development/private/you/x/.git",
+                "Reflection/Mindset",
+            ] {
+                std::fs::create_dir_all(h.join(d)).unwrap();
+            }
+            // SAFETY: the environment is held by testkit::env.
+            unsafe {
+                std::env::set_var("HOME", &h);
+                std::env::set_var("HARNESS_STATE", h.join(".local/state/harness"));
+            }
+            Home { _env: env, dir, old }
+        }
+
+        fn path(&self) -> PathBuf {
+            self.dir.path().join("home")
+        }
+
+        fn ctx(&self, mode: Mode) -> Ctx {
+            let h = self.path();
+            Ctx {
+                home: h.clone(),
+                fetch: h.join("no-fetch.toml"),
+                config: h.join(".config/harness/config.toml"),
+                agents: [
+                    ("claude", h.join(".claude/settings.json")),
+                    ("codex", h.join(".codex/hooks.json")),
+                ],
+                bin: Ok("/opt/homebrew/bin/harness".into()),
+                hooks: true,
+                yes: false,
+                mode,
+            }
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            // SAFETY: still under the environment lock.
+            unsafe {
+                match &self.old {
+                    Some(v) => std::env::set_var("HOME", v),
+                    None => std::env::remove_var("HOME"),
+                }
+            }
+        }
+    }
+
+    fn term(answers: &[bool], key: bool) -> Fake {
+        Fake {
+            interactive: true,
+            answers: answers.to_vec(),
+            key,
+            out: vec![],
+        }
+    }
+
+    /// Stamps of backups as `<stamp>`.
+    fn stamped(lines: &[String]) -> String {
+        let s = lines.join("\n");
+        let b = s.as_bytes();
+        let mut out = String::new();
+        let mut i = 0;
+        while i < b.len() {
+            let is_stamp = i + 15 <= b.len()
+                && b[i..i + 8].iter().all(u8::is_ascii_digit)
+                && b[i + 8] == b'T'
+                && b[i + 9..i + 15].iter().all(u8::is_ascii_digit);
+            if is_stamp {
+                out.push_str("<stamp>");
+                i += 15;
+            } else {
+                let c = s[i..].chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+        out
+    }
+
+    /// The same words in every mode: colour only adds styles and badges,
+    /// `TERM=dumb` only swaps the marks for ASCII.
+    fn same_hierarchy(colour: &str, plain: &str, dumb: &str) {
+        let unstyled = crate::ui::strip_sgr(colour)
+            .replace(" ASK ", "[ASK]")
+            .replace(" NEXT ", "[NEXT]");
+        assert_eq!(unstyled, plain);
+        let ascii: String = plain
+            .replace('◢', "*")
+            .replace('┃', "|")
+            .replace('┗', "\\")
+            .replace('✔', "+")
+            .replace('✘', "x")
+            .replace('…', "...");
+        assert_eq!(dumb, ascii);
+    }
+
+    /// Runs `scene` in a fresh home once per mode; returns the plain text.
+    fn in_every_mode(scene: impl Fn(&Home, Mode) -> (Vec<String>, bool)) -> (String, bool) {
+        let mut outs = Vec::new();
+        let mut ok = true;
+        for m in [COLOUR, NO_COLOR, DUMB] {
+            let h = Home::new();
+            let (lines, fine) = scene(&h, m);
+            ok = fine;
+            outs.push(stamped(&lines));
+        }
+        same_hierarchy(&outs[0], &outs[1], &outs[2]);
+        // Unchanged rows are dim in colour, changed ones are not.
+        (outs.swap_remove(1), ok)
+    }
+
+    #[test]
+    fn a_first_init_asks_then_shows_what_it_made_and_what_is_left() {
+        let (out, ok) = in_every_mode(|h, m| {
+            let mut t = term(&[true], false);
+            let r = execute(&h.ctx(m), &mut t);
+            (t.out, r.is_ok())
+        });
+        assert!(ok);
+        assert_eq!(
+            out,
+            "◢ harness init
+
+  [ASK] Project names · ~/.config/harness/config.toml (new)
+  ┃ add   2 rules, 1 alias
+  ┃   + @Development://{{.Repo}}   ~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}
+  ┃   + @{{.Name}}                 ~/Reflection/{{.Name}}
+  ┃   + @Development               ~/Development
+  ┃ check @Development://x names 2 directories: ~/Development/private/you/x, ~/Development/public/me/x; give one an explicit alias
+  ┗ Use them? Without a yes, the aliases go in as comments and the rules are left out. [Y/n] y
+
+  ✔ config   created    ~/.config/harness/config.toml
+             names      2 rules, 1 alias
+  ✔ logbook  created    ~/Reflection/Logbook · 10 files
+  ✔ hooks    created    Claude Code  ~/.claude/settings.json
+             command    /opt/homebrew/bin/harness hook claude
+  ✔ hooks    created    Codex        ~/.codex/hooks.json
+             command    /opt/homebrew/bin/harness hook codex
+
+  [NEXT] harness key set openai   store a key for the summaries
+         /hooks                   in Codex: if it asks, review and trust the harness hooks
+         harness with claude      start a tracked session (or `harness with codex`)"
+        );
+    }
+
+    #[test]
+    fn a_second_init_has_nothing_to_do_and_says_so() {
+        let (out, ok) = in_every_mode(|h, m| {
+            execute(&h.ctx(m), &mut term(&[true], false)).unwrap();
+            let mut t = term(&[], true);
+            let r = execute(&h.ctx(m), &mut t);
+            (t.out, r.is_ok())
+        });
+        assert!(ok);
+        assert_eq!(
+            out,
+            "◢ harness init
+
+    config   unchanged  ~/.config/harness/config.toml
+             problem    @Development://x names 2 directories: ~/Development/private/you/x, ~/Development/public/me/x; give one an explicit alias
+    logbook  unchanged  ~/Reflection/Logbook
+    hooks    unchanged  Claude Code  ~/.claude/settings.json
+    hooks    unchanged  Codex        ~/.codex/hooks.json
+
+  [NEXT] harness with claude   start a tracked session (or `harness with codex`)"
+        );
+        // Colour dims the rows that changed nothing.
+        let h = Home::new();
+        execute(&h.ctx(COLOUR), &mut term(&[true], true)).unwrap();
+        let mut t = term(&[], true);
+        execute(&h.ctx(COLOUR), &mut t).unwrap();
+        assert!(t.out.iter().any(|l| l.starts_with("    \x1b[2mlogbook  unchanged")));
+    }
+
+    const OLD: &str = "memory = \"~/Reflection/Logbook\"\n\n[aliases]\n\"~/Development/public/me/x\" = \"@Development://x\"\n\"~/.dotfiles\" = \"@dotfiles\"\n";
+
+    fn with_old_config(h: &Home) {
+        let c = h.path().join(".config/harness/config.toml");
+        std::fs::create_dir_all(c.parent().unwrap()).unwrap();
+        std::fs::write(c, OLD).unwrap();
+    }
+
+    #[test]
+    fn a_changed_config_is_asked_with_its_problems_first_and_kept_as_a_backup() {
+        let (out, ok) = in_every_mode(|h, m| {
+            with_old_config(h);
+            let mut t = term(&[true], true);
+            let r = execute(&h.ctx(m), &mut t);
+            let c = h.path().join(".config/harness/config.toml");
+            let backup = std::fs::read_dir(backups()).unwrap().next().unwrap().unwrap().path();
+            assert_eq!(std::fs::read_to_string(backup).unwrap(), OLD, "the exact old bytes");
+            // What v0.2.0 wrote for the same input: `edit_config` is untouched.
+            assert_eq!(
+                std::fs::read_to_string(c).unwrap(),
+                "memory = \"~/Reflection/Logbook\"\n\n[[projects]]\npath  = \"~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}\"\nalias = \"@Development://{{.Repo}}\"\n\n[[projects]]\npath  = \"~/Reflection/{{.Name}}\"\nalias = \"@{{.Name}}\"\n\n[aliases]\n\"~/Development\" = \"@Development\"\n\"~/.dotfiles\" = \"@dotfiles\"\n"
+            );
+            (t.out, r.is_ok())
+        });
+        assert!(ok);
+        assert_eq!(
+            out,
+            "◢ harness init
+
+  [ASK] Project names · ~/.config/harness/config.toml
+  ┃ add   2 rules, 1 alias
+  ┃   + @Development://{{.Repo}}   ~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}
+  ┃   + @{{.Name}}                 ~/Reflection/{{.Name}}
+  ┃   + @Development               ~/Development
+  ┃ drop  1 alias the rules give anyway; their names stay
+  ┃   - @Development://x           ~/Development/public/me/x
+  ┃ check @Development://x names 2 directories: ~/Development/private/you/x, ~/Development/public/me/x; give one an explicit alias
+  ┗ Write this? The old config is kept as a backup. [y/N] y
+
+  ✔ config   changed    2 rules, 1 alias added, 1 alias dropped
+             file       ~/.config/harness/config.toml
+             backup     ~/.local/state/harness/backups/config.toml.<stamp>
+  ✔ logbook  created    ~/Reflection/Logbook · 10 files
+  ✔ hooks    created    Claude Code  ~/.claude/settings.json
+             command    /opt/homebrew/bin/harness hook claude
+  ✔ hooks    created    Codex        ~/.codex/hooks.json
+             command    /opt/homebrew/bin/harness hook codex
+
+  [NEXT] /hooks                in Codex: if it asks, review and trust the harness hooks
+         harness with claude   start a tracked session (or `harness with codex`)"
+        );
+    }
+
+    #[test]
+    fn a_declined_proposal_leaves_the_config_and_says_how_to_take_it() {
+        let (out, ok) = in_every_mode(|h, m| {
+            with_old_config(h);
+            let mut ctx = h.ctx(m);
+            ctx.hooks = false;
+            let mut t = term(&[false], true);
+            let r = execute(&ctx, &mut t);
+            assert_eq!(std::fs::read_to_string(&ctx.config).unwrap(), OLD);
+            assert!(!backups().exists());
+            (t.out, r.is_ok())
+        });
+        assert!(ok);
+        let result = out.split("[y/N] n\n\n").nth(1).unwrap();
+        assert_eq!(
+            result,
+            "    config   skipped    ~/.config/harness/config.toml
+             proposal   add 2 rules, 1 alias; drop 1 alias
+             write it   harness init --yes
+  ✔ logbook  created    ~/Reflection/Logbook · 10 files
+
+  [NEXT] harness hooks install   the hooks of Claude Code and Codex are missing or out of date
+         harness with claude     start a tracked session (or `harness with codex`)"
+        );
+    }
+
+    #[test]
+    fn a_failed_step_is_marked_and_fails_the_command() {
+        let (out, ok) = in_every_mode(|h, m| {
+            let ctx = h.ctx(m);
+            std::fs::create_dir_all(ctx.agents[1].1.parent().unwrap()).unwrap();
+            std::fs::write(&ctx.agents[1].1, "{\"hooks\": ").unwrap();
+            let mut t = term(&[true], true);
+            let r = execute(&ctx, &mut t);
+            assert_eq!(std::fs::read_to_string(&ctx.agents[1].1).unwrap(), "{\"hooks\": ");
+            (t.out, r.is_ok())
+        });
+        assert!(!ok);
+        let result = out.split("[Y/n] y\n\n").nth(1).unwrap();
+        assert_eq!(
+            result,
+            "  ✔ config   created    ~/.config/harness/config.toml
+             names      2 rules, 1 alias
+  ✔ logbook  created    ~/Reflection/Logbook · 10 files
+  ✔ hooks    created    Claude Code  ~/.claude/settings.json
+             command    /opt/homebrew/bin/harness hook claude
+  ✘ hooks    failed     Codex        ~/.codex/hooks.json
+             error      parse ~/.codex/hooks.json: EOF while parsing a value at line 1 column 10
+
+  [NEXT] harness hooks install   the hooks of Codex are missing or out of date
+         harness with claude     start a tracked session (or `harness with codex`)"
+        );
+    }
+
+    #[test]
+    fn hooks_install_and_uninstall_show_rows_and_when_codex_may_ask() {
+        let (out, ok) = in_every_mode(|h, m| {
+            let ctx = h.ctx(m);
+            let mut t = term(&[], true);
+            hooks_command("install", m, &mut t, &ctx.agents, &ctx.bin).unwrap();
+            hooks_command("install", m, &mut t, &ctx.agents, &ctx.bin).unwrap();
+            // Another hook after harness's in Codex: uninstall moves it.
+            let codex = &ctx.agents[1].1;
+            let mut v: Value = serde_json::from_str(&std::fs::read_to_string(codex).unwrap()).unwrap();
+            v["hooks"]["Stop"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"hooks": [{"type": "command", "command": "/x/other"}]}));
+            std::fs::write(codex, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+            let r = hooks_command("uninstall", m, &mut t, &ctx.agents, &Err(String::new()));
+            (t.out, r.is_ok())
+        });
+        assert!(ok);
+        assert_eq!(
+            out,
+            "◢ harness hooks install
+
+  ✔ hooks    created    Claude Code  ~/.claude/settings.json
+             command    /opt/homebrew/bin/harness hook claude
+  ✔ hooks    created    Codex        ~/.codex/hooks.json
+             command    /opt/homebrew/bin/harness hook codex
+
+  [NEXT] /hooks   in Codex: if it asks, review and trust the harness hooks
+◢ harness hooks install
+
+    hooks    unchanged  Claude Code  ~/.claude/settings.json
+    hooks    unchanged  Codex        ~/.codex/hooks.json
+◢ harness hooks uninstall
+
+  ✔ hooks    removed    Claude Code  ~/.claude/settings.json
+             handlers   3
+             backup     ~/.local/state/harness/backups/settings.json.<stamp>
+  ✔ hooks    removed    Codex        ~/.codex/hooks.json
+             handlers   3
+             backup     ~/.local/state/harness/backups/hooks.json.<stamp>
+
+  [NEXT] /hooks   in Codex: the hooks after them moved, so it may ask to trust them again"
+        );
+    }
+
+    #[test]
+    fn hooks_are_judged_by_their_whole_definition() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hooks.json");
+        let bin = "/opt/homebrew/bin/harness";
+        assert_eq!(check("codex", &path, bin), Check::Missing);
+        let mut h = Map::new();
+        add_hooks(&mut h, "/opt/homebrew/Cellar/harness/0.1.0/bin/harness hook codex");
+        std::fs::write(&path, serde_json::to_string(&json!({"hooks": h})).unwrap()).unwrap();
+        assert_eq!(check("codex", &path, bin), Check::Stale, "a Cellar path is not fine");
+        let mut h = Map::new();
+        add_hooks(&mut h, "/opt/homebrew/bin/harness hook codex");
+        std::fs::write(&path, serde_json::to_string(&json!({"hooks": h})).unwrap()).unwrap();
+        assert_eq!(check("codex", &path, bin), Check::Installed);
+        assert_eq!(check("claude", &path, bin), Check::Stale, "another agent's command");
     }
 
     #[test]
