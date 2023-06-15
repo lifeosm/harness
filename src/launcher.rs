@@ -73,12 +73,30 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     // From here on the exit code is the agent's, whatever happens to harness.
     // Ctrl-C stays ignored until harness is done, so an interrupted line
     // prompt cannot take the agent's exit code away.
-    if let Err(e) = after(&cfg, &token, launch, &cwd, ran, &termios, no_wait) {
+    if let Err(e) = contained(|| after(&cfg, &token, launch, &cwd, ran, &termios, no_wait)) {
         termios.restore();
+        state::log(&format!("after {agent}: {e:#}"));
         eprintln!("harness: {e:#}");
     }
     restore_signals(old);
     Ok(code)
+}
+
+/// Runs `f`; a panic in it becomes an error, so the launcher still returns
+/// the agent's exit code and not Rust's 101. The guards of the card and the
+/// watch restore the terminal as the panic unwinds through them.
+fn contained<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| p.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no message".into());
+            Err(anyhow::anyhow!("harness panicked: {msg}"))
+        }
+    }
 }
 
 /// Asks for the verdicts of the launch's sessions and watches their summaries.
@@ -91,6 +109,11 @@ fn after(
     termios: &Termios,
     no_wait: bool,
 ) -> Result<()> {
+    // The regression of the terminal checks this path in a debug build.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("HARNESS_TEST_PANIC").is_some() {
+        panic!("HARNESS_TEST_PANIC");
+    }
     let cfg = cfg.clone();
     let roots = {
         let _g = state::global_lock()?;
@@ -352,6 +375,16 @@ fn restore_signals(old: Handlers) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_after_the_agent_becomes_an_error() {
+        let e = contained::<()>(|| panic!("the card broke")).unwrap_err();
+        assert_eq!(e.to_string(), "harness panicked: the card broke");
+        let e = contained::<()>(|| panic!("{} sessions", 2)).unwrap_err();
+        assert_eq!(e.to_string(), "harness panicked: 2 sessions");
+        assert_eq!(contained(|| Ok(7)).unwrap(), 7);
+        assert!(contained::<()>(|| anyhow::bail!("plain")).is_err());
+    }
 
     #[test]
     fn answers() {
