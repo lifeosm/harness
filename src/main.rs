@@ -13,6 +13,7 @@ mod paths;
 mod progress;
 mod prompt;
 mod provider;
+mod report;
 mod state;
 mod store;
 mod summary;

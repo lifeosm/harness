@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config::{self, Config, Rule};
 use crate::paths;
+use crate::report::{Edit, State};
 use crate::state;
 use crate::template;
 
@@ -432,15 +433,6 @@ pub fn stable_exe(exe: &Path, path: Option<&std::ffi::OsStr>) -> PathBuf {
     real
 }
 
-fn hook_command(agent: &str) -> Result<String> {
-    let exe = stable_exe(&std::env::current_exe()?, std::env::var_os("PATH").as_deref());
-    let s = exe.display().to_string();
-    if s.contains(' ') {
-        bail!("the path of harness has a space: {s}");
-    }
-    Ok(format!("{s} hook {agent}"))
-}
-
 fn is_ours(hook: &Value) -> bool {
     let cmd = hook["command"].as_str().unwrap_or("");
     let mut parts = cmd.split_whitespace();
@@ -521,8 +513,8 @@ pub fn remove_hooks(hooks: &mut Map<String, Value>) -> usize {
 
 /// Changes the `hooks` object of a settings file. The file is written, after
 /// a copy of it, only when its value changes: a file formatted by hand that
-/// already says the same is left as it is. Returns whether it was written.
-fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>) -> Result<bool> {
+/// already says the same is left as it is.
+fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>) -> Result<Edit> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".into(),
@@ -544,41 +536,127 @@ fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>)
         obj.remove("hooks");
     }
     if root == before {
-        return Ok(false);
+        return Ok(Edit {
+            state: State::Unchanged,
+            backup: None,
+        });
     }
     let new = serde_json::to_string_pretty(&root)? + "\n";
+    let mut backup = None;
     if path.exists() {
-        paths::backup(&backups(), &file_name(path), text.as_bytes())
-            .with_context(|| format!("back up {}; it is left as it was", path.display()))?;
+        backup = Some(
+            paths::backup(&backups(), &file_name(path), text.as_bytes())
+                .with_context(|| format!("back up {}; it is left as it was", path.display()))?,
+        );
     }
     paths::write_atomic(path, &new)?;
-    Ok(true)
+    Ok(Edit {
+        state: if backup.is_some() {
+            State::Changed
+        } else {
+            State::Created
+        },
+        backup,
+    })
+}
+
+/// What `hooks install` or `hooks uninstall` did to the hooks of one agent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookStep {
+    pub agent: &'static str,
+    pub path: PathBuf,
+    /// `created` where there were none, `updated`, `removed`, `unchanged`,
+    /// or `skipped` for a file that does not exist.
+    pub state: State,
+    pub backup: Option<PathBuf>,
+    pub command: String,
+    pub removed: usize,
+}
+
+/// The settings file of each agent.
+fn settings() -> [(&'static str, PathBuf); 2] {
+    [("claude", paths::claude_settings()), ("codex", paths::codex_hooks())]
+}
+
+/// Puts the hooks of one agent, `<bin> hook <agent>`, into its settings.
+fn install_one(agent: &'static str, path: &Path, bin: &str) -> Result<HookStep> {
+    let command = format!("{bin} hook {agent}");
+    let mut had = false;
+    let edit = edit_json(path, |h| {
+        had = h
+            .values()
+            .flat_map(|g| g.as_array().into_iter().flatten())
+            .any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(is_ours)));
+        add_hooks(h, &command);
+        Ok(())
+    })?;
+    let state = match edit.state {
+        State::Unchanged => State::Unchanged,
+        _ if had => State::Updated,
+        _ => State::Created,
+    };
+    Ok(HookStep {
+        agent,
+        path: path.to_path_buf(),
+        state,
+        backup: edit.backup,
+        command,
+        removed: 0,
+    })
+}
+
+/// Takes the harness hooks out of the settings of one agent.
+fn uninstall_one(agent: &'static str, path: &Path) -> Result<HookStep> {
+    let mut step = HookStep {
+        agent,
+        path: path.to_path_buf(),
+        state: State::Skipped,
+        backup: None,
+        command: String::new(),
+        removed: 0,
+    };
+    if !path.exists() {
+        return Ok(step);
+    }
+    let edit = edit_json(path, |h| {
+        step.removed = remove_hooks(h);
+        Ok(())
+    })?;
+    step.state = if edit.state == State::Unchanged {
+        State::Unchanged
+    } else {
+        State::Removed
+    };
+    step.backup = edit.backup;
+    Ok(step)
+}
+
+/// The path of this harness for the hook commands.
+fn hook_bin() -> Result<String> {
+    let exe = stable_exe(&std::env::current_exe()?, std::env::var_os("PATH").as_deref());
+    let s = exe.display().to_string();
+    if s.contains(' ') {
+        bail!("the path of harness has a space: {s}");
+    }
+    Ok(s)
 }
 
 pub fn install() -> Result<()> {
-    for (agent, path) in [("claude", paths::claude_settings()), ("codex", paths::codex_hooks())] {
-        let cmd = hook_command(agent)?;
-        edit_json(&path, |h| {
-            add_hooks(h, &cmd);
-            Ok(())
-        })?;
-        println!("hooks    {} → {cmd}", paths::abbrev(&path));
+    let bin = hook_bin()?;
+    for (agent, path) in settings() {
+        let s = install_one(agent, &path, &bin)?;
+        println!("hooks    {} → {}", paths::abbrev(&s.path), s.command);
     }
     state::log("hooks installed");
     Ok(())
 }
 
 pub fn uninstall() -> Result<()> {
-    for path in [paths::claude_settings(), paths::codex_hooks()] {
-        if !path.exists() {
-            continue;
+    for (agent, path) in settings() {
+        let s = uninstall_one(agent, &path)?;
+        if s.state != State::Skipped {
+            println!("hooks    {} ({} removed)", paths::abbrev(&s.path), s.removed);
         }
-        let mut n = 0;
-        edit_json(&path, |h| {
-            n = remove_hooks(h);
-            Ok(())
-        })?;
-        println!("hooks    {} ({n} removed)", paths::abbrev(&path));
     }
     Ok(())
 }
@@ -713,25 +791,24 @@ mod tests {
         unsafe { std::env::set_var("HARNESS_STATE", dir.path().join("state")) };
         let path = dir.path().join("hooks.json");
         let cmd = "/opt/homebrew/bin/harness hook codex";
-        assert!(
-            edit_json(&path, |h| {
-                add_hooks(h, cmd);
-                Ok(())
-            })
-            .unwrap()
-        );
-        assert!(!backups().exists(), "a new file has nothing to keep");
+        let made = edit_json(&path, |h| {
+            add_hooks(h, cmd);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(made.state, State::Created);
+        assert_eq!(made.backup, None, "a new file has nothing to keep");
+        assert!(!backups().exists());
         // Formatted by hand: the same value in other bytes.
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let compact = serde_json::to_string(&v).unwrap();
         std::fs::write(&path, &compact).unwrap();
-        assert!(
-            !edit_json(&path, |h| {
-                add_hooks(h, cmd);
-                Ok(())
-            })
-            .unwrap()
-        );
+        let again = edit_json(&path, |h| {
+            add_hooks(h, cmd);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(again.state, State::Unchanged);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), compact);
         assert!(!backups().exists());
         // Broken JSON is an error, and the file stays as it was.
