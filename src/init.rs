@@ -448,13 +448,55 @@ fn is_ours(hook: &Value) -> bool {
     bin.rsplit('/').next() == Some("harness") && parts.next() == Some("hook")
 }
 
-/// Puts the harness hooks into a hooks object, replacing older ones.
+/// The handler harness puts into each event.
+fn handler(command: &str) -> Value {
+    json!({"type": "command", "command": command, "timeout": 10, "statusMessage": STATUS})
+}
+
+/// Puts the harness hooks into a hooks object. A harness handler already
+/// there is updated where it stands: Codex keys the trust of a hook by its
+/// event, its group and its handler index (`discovery.rs` at rust-v0.172.0),
+/// so moving it would untrust it and every hook after it. Only its type and
+/// command are set; a timeout or a status message it has stay, since Codex
+/// hashes them too. An event without a harness handler gets one in a group of
+/// its own at the end; a second harness handler in an event goes.
 pub fn add_hooks(hooks: &mut Map<String, Value>, command: &str) {
-    remove_hooks(hooks);
     for event in EVENTS {
         let list = hooks.entry(event).or_insert_with(|| Value::Array(vec![]));
-        if let Some(a) = list.as_array_mut() {
-            a.push(json!({"hooks": [{"type": "command", "command": command, "timeout": 10, "statusMessage": STATUS}]}));
+        let Some(groups) = list.as_array_mut() else { continue };
+        let mut seen = false;
+        let mut emptied = vec![false; groups.len()];
+        for (i, g) in groups.iter_mut().enumerate() {
+            let Some(hs) = g.get_mut("hooks").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            let before = hs.len();
+            hs.retain_mut(|h| {
+                if !is_ours(h) {
+                    return true;
+                }
+                if seen {
+                    return false;
+                }
+                seen = true;
+                if let Some(o) = h.as_object_mut() {
+                    o.insert("type".into(), json!("command"));
+                    o.insert("command".into(), json!(command));
+                    o.entry("timeout").or_insert(json!(10));
+                    o.entry("statusMessage").or_insert(json!(STATUS));
+                }
+                true
+            });
+            emptied[i] = before > 0 && hs.is_empty();
+        }
+        // Only a group this emptied goes; any other keeps its place.
+        let mut i = 0;
+        groups.retain(|_| {
+            i += 1;
+            !emptied[i - 1]
+        });
+        if !seen {
+            groups.push(json!({"hooks": [handler(command)]}));
         }
     }
 }
@@ -477,34 +519,40 @@ pub fn remove_hooks(hooks: &mut Map<String, Value>) -> usize {
     removed
 }
 
-fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>) -> Result<()> {
+/// Changes the `hooks` object of a settings file. The file is written, after
+/// a copy of it, only when its value changes: a file formatted by hand that
+/// already says the same is left as it is. Returns whether it was written.
+fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>) -> Result<bool> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".into(),
         Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
     };
     let mut root: Value = serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+    let before = root.clone();
     let obj = root
         .as_object_mut()
         .with_context(|| format!("{} is not an object", path.display()))?;
+    // An empty `hooks` the file had stays; one this left empty goes.
+    let had_empty = obj.get("hooks").and_then(Value::as_object).is_some_and(Map::is_empty);
     let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
     let hooks = hooks
         .as_object_mut()
         .with_context(|| format!("hooks in {} is not an object", path.display()))?;
     f(hooks)?;
-    if hooks.is_empty() {
+    if hooks.is_empty() && !had_empty {
         obj.remove("hooks");
     }
-    let new = serde_json::to_string_pretty(&root)? + "\n";
-    if new == text {
-        return Ok(());
+    if root == before {
+        return Ok(false);
     }
+    let new = serde_json::to_string_pretty(&root)? + "\n";
     if path.exists() {
         paths::backup(&backups(), &file_name(path), text.as_bytes())
             .with_context(|| format!("back up {}; it is left as it was", path.display()))?;
     }
     paths::write_atomic(path, &new)?;
-    Ok(())
+    Ok(true)
 }
 
 pub fn install() -> Result<()> {
@@ -581,6 +629,115 @@ mod tests {
             Value::Object(h.clone()),
             json!({"Stop": [{"hooks": [{"type": "command", "command": "/x/plannotator"}]}]})
         );
+    }
+
+    /// Where each harness handler stands: (event, group, handler).
+    fn places(h: &Map<String, Value>) -> Vec<(String, usize, usize)> {
+        let mut out = Vec::new();
+        for (e, groups) in h {
+            for (gi, g) in groups.as_array().into_iter().flatten().enumerate() {
+                for (hi, x) in g["hooks"].as_array().into_iter().flatten().enumerate() {
+                    if is_ours(x) {
+                        out.push((e.clone(), gi, hi));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_reinstall_keeps_every_hook_where_it_stands() {
+        let foreign = |c: &str| json!({"type": "command", "command": c});
+        let mut v = json!({
+            "Stop": [
+                {"hooks": [foreign("/x/before")]},
+                {"hooks": [foreign("/x/mixed"), {"type": "command", "command": "/opt/homebrew/Cellar/harness/0.1.0/bin/harness hook codex", "timeout": 30, "statusMessage": "mine"}]},
+                {"hooks": [foreign("/x/after")]}
+            ],
+            "SessionStart": [{"hooks": [handler("/old/harness hook codex")]}, {"hooks": [foreign("/x/later")]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": [foreign("/x/tool")]}]
+        });
+        let h = v.as_object_mut().unwrap();
+        let before = places(h);
+        add_hooks(h, "/opt/homebrew/bin/harness hook codex");
+        assert_eq!(places(h)[..2], before[..], "both indexes kept");
+        assert_eq!(h["Stop"][0]["hooks"][0]["command"], "/x/before");
+        assert_eq!(h["Stop"][2]["hooks"][0]["command"], "/x/after");
+        assert_eq!(h["SessionStart"][1]["hooks"][0]["command"], "/x/later");
+        let mixed = &h["Stop"][1]["hooks"][1];
+        assert_eq!(mixed["command"], "/opt/homebrew/bin/harness hook codex");
+        assert_eq!(
+            (mixed["timeout"].clone(), mixed["statusMessage"].clone()),
+            (json!(30), json!("mine"))
+        );
+        // SubagentStart had none: one group of its own, at the end.
+        assert_eq!(
+            h["SubagentStart"],
+            json!([{"hooks": [handler("/opt/homebrew/bin/harness hook codex")]}])
+        );
+        assert_eq!(h["PreToolUse"][0]["matcher"], "Bash");
+        // The same command again changes nothing.
+        let once = h.clone();
+        add_hooks(h, "/opt/homebrew/bin/harness hook codex");
+        assert_eq!(*h, once);
+    }
+
+    #[test]
+    fn a_second_harness_handler_goes_and_odd_shapes_survive() {
+        let mut v = json!({
+            "Stop": [{"hooks": [handler("/a/harness hook claude")]}, {"hooks": [handler("/b/harness hook claude")]}, {"hooks": []}],
+            "SessionStart": "not a list",
+            "SubagentStart": [{"matcher": "x"}, 7, {"hooks": [1, "two"]}]
+        });
+        let h = v.as_object_mut().unwrap();
+        add_hooks(h, "/c/harness hook claude");
+        assert_eq!(
+            h["Stop"],
+            json!([{"hooks": [handler("/c/harness hook claude")]}, {"hooks": []}])
+        );
+        assert_eq!(h["SessionStart"], "not a list");
+        let sub = h["SubagentStart"].as_array().unwrap();
+        assert_eq!(
+            sub[..3],
+            [json!({"matcher": "x"}), json!(7), json!({"hooks": [1, "two"]})]
+        );
+        assert_eq!(sub[3], json!({"hooks": [handler("/c/harness hook claude")]}));
+    }
+
+    #[test]
+    fn a_file_that_already_says_the_same_is_not_written() {
+        let _env = crate::testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: the environment is held by testkit::env.
+        unsafe { std::env::set_var("HARNESS_STATE", dir.path().join("state")) };
+        let path = dir.path().join("hooks.json");
+        let cmd = "/opt/homebrew/bin/harness hook codex";
+        assert!(
+            edit_json(&path, |h| {
+                add_hooks(h, cmd);
+                Ok(())
+            })
+            .unwrap()
+        );
+        assert!(!backups().exists(), "a new file has nothing to keep");
+        // Formatted by hand: the same value in other bytes.
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let compact = serde_json::to_string(&v).unwrap();
+        std::fs::write(&path, &compact).unwrap();
+        assert!(
+            !edit_json(&path, |h| {
+                add_hooks(h, cmd);
+                Ok(())
+            })
+            .unwrap()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), compact);
+        assert!(!backups().exists());
+        // Broken JSON is an error, and the file stays as it was.
+        std::fs::write(&path, "{\"hooks\": ").unwrap();
+        assert!(edit_json(&path, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"hooks\": ");
     }
 
     #[test]
