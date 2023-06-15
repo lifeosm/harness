@@ -489,7 +489,10 @@ pub struct Fallback {
 /// Runs the card until the human chooses. A fallback means: ask by line.
 pub fn ask(facts: Facts) -> std::result::Result<Outcome, Fallback> {
     let mut card = Card::new(facts);
-    run(&mut card).map_err(|error| Fallback {
+    let r = run(&mut card);
+    // Gone, whichever way it ended: a signal has nothing to clear.
+    crate::signals::card_at(None);
+    r.map_err(|error| Fallback {
         error,
         focus: RESULTS[card.focus].to_string(),
         // An emptied reason the note had is a reason cleared: `Some("")`.
@@ -507,6 +510,7 @@ fn run(card: &mut Card) -> Result<Outcome> {
         },
     )?;
     let outcome = loop {
+        crate::signals::card_at(Some(t.get_frame().area().y));
         let mut caret = None;
         t.draw(|f| {
             caret = card.view(f, f.area());
@@ -540,6 +544,7 @@ fn run(card: &mut Card) -> Result<Outcome> {
 
 /// Clears the card and leaves the cursor where it began, for the receipt.
 fn clear(t: &mut Terminal<CrosstermBackend<std::io::Stderr>>) -> Result<()> {
+    crate::signals::card_at(None);
     let top = t.get_frame().area().y;
     t.clear()?;
     t.set_cursor_position((0, top))?;

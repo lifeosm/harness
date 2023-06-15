@@ -11,6 +11,7 @@ use crate::card;
 use crate::config::Config;
 use crate::hook::MARKERS;
 use crate::progress;
+use crate::signals;
 use crate::state::{self, Launch};
 use crate::store;
 use crate::summary;
@@ -50,16 +51,21 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
     }
     // The terminal as it was before the agent touched it.
     let termios = Termios::save();
+    // The agent owns the terminal now; Ctrl-C and Ctrl-\ are its keys. They
+    // are ignored before it starts, so one pressed at once cannot end
+    // harness and leave the agent running, and the agent gets them as
+    // harness found them.
+    let old = signals::ignore_interrupts();
+    signals::give_interrupts(&mut cmd, old);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
+            signals::restore_interrupts(old);
             let _ = std::fs::remove_file(state::launch_path(&token));
             eprintln!("harness: cannot run {agent}: {e}");
             return Ok(127);
         }
     };
-    // The agent owns the terminal now; Ctrl-C and Ctrl-\ are its keys.
-    let old = ignore_signals();
     let began = std::time::Instant::now();
     let status = child.wait();
     let ran = began.elapsed();
@@ -72,13 +78,16 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
 
     // From here on the exit code is the agent's, whatever happens to harness.
     // Ctrl-C stays ignored until harness is done, so an interrupted line
-    // prompt cannot take the agent's exit code away.
+    // prompt cannot take the agent's exit code away; SIGTERM and SIGHUP
+    // restore the terminal and end harness with that code.
+    let terminate = signals::on_terminate_exit(termios.0, code);
     if let Err(e) = contained(|| after(&cfg, &token, launch, &cwd, ran, &termios, no_wait)) {
         termios.restore();
         state::log(&format!("after {agent}: {e:#}"));
         eprintln!("harness: {e:#}");
     }
-    restore_signals(old);
+    signals::restore_terminate(terminate);
+    signals::restore_interrupts(old);
     Ok(code)
 }
 
@@ -349,26 +358,6 @@ impl Termios {
             // SAFETY: tcflush on stdin, a terminal.
             unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
         }
-    }
-}
-
-type Handlers = [libc::sighandler_t; 2];
-
-fn ignore_signals() -> Handlers {
-    // SAFETY: replacing the handlers of two signals in a single-threaded process.
-    unsafe {
-        [
-            libc::signal(libc::SIGINT, libc::SIG_IGN),
-            libc::signal(libc::SIGQUIT, libc::SIG_IGN),
-        ]
-    }
-}
-
-fn restore_signals(old: Handlers) {
-    // SAFETY: restoring the handlers saved by `ignore_signals`.
-    unsafe {
-        libc::signal(libc::SIGINT, old[0]);
-        libc::signal(libc::SIGQUIT, old[1]);
     }
 }
 

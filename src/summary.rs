@@ -139,10 +139,15 @@ pub fn spawn_background(keys: &[String]) -> Option<Child> {
         }
     }
     use std::os::unix::process::CommandExt;
-    // SAFETY: setsid is async-signal-safe; the child leaves the terminal's session.
+    // SAFETY: setsid and signal are async-signal-safe. The worker leaves the
+    // terminal's session, and gets SIGINT and SIGQUIT back: the launcher
+    // ignores them, and an ignored signal would pass through exec, so a
+    // `kill -INT` of a stuck worker would do nothing.
     unsafe {
         cmd.pre_exec(|| {
             libc::setsid();
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGQUIT, libc::SIG_DFL);
             Ok(())
         });
     }

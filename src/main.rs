@@ -14,6 +14,7 @@ mod progress;
 mod prompt;
 mod provider;
 mod report;
+mod signals;
 mod state;
 mod store;
 mod summary;
