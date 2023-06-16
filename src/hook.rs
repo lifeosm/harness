@@ -45,7 +45,22 @@ fn handle(agent: &str, input: &str) -> Result<()> {
         return Ok(());
     }
     let token = env("HARNESS_TOKEN");
-    let cfg = Config::load()?;
+    let cfg = match Config::load() {
+        Ok(c) => c,
+        // Not started by harness: a config that does not read is
+        // `track_all = false`, and a hook of a session harness does not
+        // track has nothing to say about it.
+        Err(_) if token.is_none() => return Ok(()),
+        // Started by harness: said once for the launch, not on every hook.
+        Err(e) => {
+            if let Some(tok) = &token
+                && first_word(tok)
+            {
+                state::log(&format!("hook {agent}: {e:#}"));
+            }
+            return Ok(());
+        }
+    };
     if token.is_none() && !cfg.track_all {
         return Ok(());
     }
@@ -102,6 +117,18 @@ fn handle(agent: &str, input: &str) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+/// Whether this is the first hook of the launch to report a broken config:
+/// a mark next to the launch record, made once.
+fn first_word(token: &str) -> bool {
+    let mark = state::launch_path(token).with_extension("config-error");
+    let _ = std::fs::create_dir_all(mark.parent().unwrap_or(Path::new(".")));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(mark)
+        .is_ok()
 }
 
 /// The record of a session, created on its first event.
@@ -272,4 +299,41 @@ fn interactive(agent: &str, transcript: Option<&str>) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const START: &str = r#"{"session_id":"s1","hook_event_name":"SessionStart","cwd":"/tmp"}"#;
+
+    #[test]
+    fn a_broken_config_keeps_an_untracked_session_silent_and_is_said_once_for_a_launch() {
+        let _env = crate::testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "memory = [broken").unwrap();
+        // SAFETY: the environment is held by testkit::env.
+        unsafe {
+            std::env::set_var("HARNESS_STATE", &state);
+            std::env::set_var("HARNESS_CONFIG", &config);
+            std::env::remove_var("HARNESS_TOKEN");
+        }
+        for _ in 0..3 {
+            handle("claude", START).unwrap();
+        }
+        assert!(!state.exists(), "an untracked session writes nothing at all");
+        unsafe { std::env::set_var("HARNESS_TOKEN", "tok-1") };
+        for _ in 0..3 {
+            handle("claude", START).unwrap();
+        }
+        let log = std::fs::read_to_string(state.join("harness.log")).unwrap();
+        assert_eq!(log.matches("hook claude: ").count(), 1, "once for the launch: {log}");
+        assert!(log.contains("hook claude: parse"));
+        unsafe {
+            std::env::remove_var("HARNESS_TOKEN");
+            std::env::remove_var("HARNESS_CONFIG");
+        }
+    }
 }
