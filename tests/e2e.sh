@@ -63,6 +63,26 @@ codex_exec=(codex exec --skip-git-repo-check --dangerously-bypass-hook-trust -m 
 chmod +x "$work/nested.sh"
 cd "$work"
 
+# 0. hooks install and uninstall on files of their own: a reinstall writes
+# nothing and keeps a foreign hook where it stands, a symlink stays one.
+hooks_env=(env HARNESS_CLAUDE_SETTINGS="$sandbox/hk/claude.json" HARNESS_CODEX_HOOKS="$sandbox/hk/codex-link.json")
+mkdir -p "$sandbox/hk"
+printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/x/other"}]}]}}\n' >"$sandbox/hk/codex.json"
+ln -s codex.json "$sandbox/hk/codex-link.json"
+"${hooks_env[@]}" "$bin" hooks install >/dev/null || fail "hooks install"
+first=$(cat "$sandbox/hk/claude.json" "$sandbox/hk/codex.json")
+out=$("${hooks_env[@]}" "$bin" hooks install) || fail "hooks install again"
+grep -q 'hooks    unchanged  Codex' <<<"$out" || fail "a reinstall is not unchanged"
+[ "$(cat "$sandbox/hk/claude.json" "$sandbox/hk/codex.json")" = "$first" ] || fail "a reinstall rewrote a file"
+[ -L "$sandbox/hk/codex-link.json" ] || fail "the symlinked settings file became a regular file"
+grep -q '"command": "/x/other"' "$sandbox/hk/codex.json" || fail "the foreign hook is gone"
+out=$("${hooks_env[@]}" "$bin" hooks status) || fail "hooks status"
+grep -q 'codex-link.json: SessionStart, Stop, SubagentStart$' <<<"$out" || fail "hooks status: $out"
+"${hooks_env[@]}" "$bin" hooks uninstall >/dev/null || fail "hooks uninstall"
+out=$("${hooks_env[@]}" "$bin" hooks status) || fail "hooks status"
+[ "$(grep -c ': none$' <<<"$out")" -eq 2 ] || fail "hooks left after uninstall: $out"
+ok "hooks install in place, write nothing when unchanged and uninstall cleanly"
+
 # 1. Without a token the hooks do nothing.
 claude -p --setting-sources local --settings "$sandbox/claude.json" --model claude-haiku-5-5 \
   "Reply OK" </dev/null >/dev/null
