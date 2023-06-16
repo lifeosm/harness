@@ -694,6 +694,36 @@ mod tests {
     }
 
     #[test]
+    fn a_tie_between_rules_goes_to_the_one_written_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Development");
+        let repo = root.join("public/lifeosm/harness");
+        std::fs::create_dir_all(&repo).unwrap();
+        let r = root.display().to_string();
+        let a = rule(
+            &format!("{r}/{{{{.Visibility}}}}/{{{{.Owner}}}}/{{{{.Repo}}}}"),
+            "@a://{{.Repo}}",
+        );
+        let b = rule(
+            &format!("{r}/{{{{.Group}}}}/{{{{.Org}}}}/{{{{.Name}}}}"),
+            "@b://{{.Name}}",
+        );
+        let cfg = |rules: Vec<Rule>| Config {
+            projects: rules,
+            ..Config::default()
+        };
+        // The same depth and the same literals: the order in the file decides.
+        assert_eq!(cfg(vec![a.clone(), b.clone()]).project(&repo), "@a://harness");
+        assert_eq!(cfg(vec![b.clone(), a.clone()]).project(&repo), "@b://harness");
+        // More literal components win before the order is asked.
+        let public = rule(
+            &format!("{r}/public/{{{{.Owner}}}}/{{{{.Repo}}}}"),
+            "@public://{{.Repo}}",
+        );
+        assert_eq!(cfg(vec![a, b, public]).project(&repo), "@public://harness");
+    }
+
+    #[test]
     fn longest_prefix_wins() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("Development");
