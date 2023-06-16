@@ -90,6 +90,9 @@ enum Cmd {
         /// Redo a finished summary, even over sections edited by hand.
         #[arg(long)]
         force: bool,
+        /// The worker's: each result goes to harness.log, stamped.
+        #[arg(long, hide = true)]
+        log: bool,
     },
     /// Check the config: the `[[projects]]` rules, and directories they name alike.
     Config {
@@ -159,7 +162,15 @@ fn run(cmd: Cmd) -> Result<i32> {
             sessions,
             pending,
             force,
+            log,
         } => {
+            let say = |line: String| {
+                if log {
+                    state::log(&format!("summarize {line}"));
+                } else {
+                    println!("{line}");
+                }
+            };
             let cfg = Config::load()?;
             let mut keys = Vec::new();
             for q in &sessions {
@@ -180,11 +191,11 @@ fn run(cmd: Cmd) -> Result<i32> {
                 match summary::summarize(&cfg, &k, force) {
                     Ok(m) => {
                         failed |= m.starts_with("failed");
-                        println!("{k}: {m}");
+                        say(format!("{k}: {m}"));
                     }
                     Err(e) => {
                         failed = true;
-                        println!("{k}: {e:#}");
+                        say(format!("{k}: {e:#}"));
                     }
                 }
             }

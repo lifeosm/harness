@@ -121,14 +121,19 @@ fn parse_sections(v: &Value) -> Result<Sections> {
 }
 
 /// Starts `harness summarize --pending` detached from the terminal: its
-/// own sessions first, then any note still pending.
+/// own sessions first, then any note still pending. Its results go to
+/// harness.log stamped; its stdout and stderr go there too, for a panic.
 pub fn spawn_background(keys: &[String]) -> Option<Child> {
     let Ok(exe) = std::env::current_exe() else { return None };
     let log = paths::state_dir().join("harness.log");
     let _ = std::fs::create_dir_all(paths::state_dir());
     let out = std::fs::OpenOptions::new().create(true).append(true).open(&log);
     let mut cmd = Command::new(exe);
-    cmd.arg("summarize").arg("--pending").args(keys).stdin(Stdio::null());
+    cmd.arg("summarize")
+        .arg("--pending")
+        .arg("--log")
+        .args(keys)
+        .stdin(Stdio::null());
     match out {
         Ok(f) => {
             let e = f.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null());

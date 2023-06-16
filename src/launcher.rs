@@ -219,14 +219,17 @@ fn after(
         }
         return Ok(());
     }
+    let items: Vec<watch::Item> = marked.iter().map(|k| item(&cfg, k)).collect();
     if !ask || no_wait || !cfg.summary.wait {
-        eprintln!(
-            " {} harness: the summary is written in the background and lands in the note",
-            ui::mark()
-        );
+        for (i, l) in watch::landing(&items).iter().enumerate() {
+            if i == 0 {
+                eprintln!(" {} harness: {l}", ui::mark());
+            } else {
+                eprintln!("           {l}");
+            }
+        }
         return Ok(());
     }
-    let items: Vec<watch::Item> = marked.iter().map(|k| item(&cfg, k)).collect();
     let deadline = std::time::Duration::from_secs(cfg.summary.deadline_seconds);
     watch::watch(&items, worker, since, deadline, cfg.ui.motion() && ui::mode().unicode);
     Ok(())
@@ -268,6 +271,7 @@ fn item(cfg: &Config, key: &str) -> watch::Item {
         title: get("title").unwrap_or_else(|| store::placeholder_title(key)),
         result: get("result").unwrap_or_default(),
         usually_ms: summary::usual_duration(cfg),
+        note: crate::paths::abbrev(&store::note_path(cfg, key)),
     }
 }
 

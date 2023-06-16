@@ -13,12 +13,15 @@ use crate::progress::{self, Phase, Progress};
 use crate::ui;
 
 /// One session whose summary the launcher waits for.
+#[derive(Clone)]
 pub struct Item {
     pub key: String,
     pub title: String,
     pub result: String,
     /// The median time of earlier summaries with the same model and effort.
     pub usually_ms: Option<u64>,
+    /// Where the note is, as the human reads it: the summary lands there.
+    pub note: String,
 }
 
 /// How the watch ended.
@@ -99,11 +102,11 @@ pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline:
     let finished = states.iter().all(|s| s.as_ref().is_some_and(Progress::finished));
     let footer = match end {
         _ if finished => Footer::Nothing,
-        End::Lost => Footer::Note(format!(
+        End::Lost => Footer::Note(vec![format!(
             "the summary worker stopped; see {} and retry with `harness summarize --pending`",
             crate::paths::abbrev(&crate::paths::state_dir().join("harness.log"))
-        )),
-        _ => Footer::Note("the summary goes on in the background and lands in the note".into()),
+        )]),
+        _ => Footer::Note(landing(items)),
     };
     let lines = render(items, &states, None, motion, &footer, progress::now_ms());
     if motion {
@@ -142,8 +145,22 @@ fn pressed_detach(wait: Duration) -> bool {
 /// What closes the watch: the hint while waiting, a last word, or nothing.
 pub enum Footer {
     Hint,
-    Note(String),
+    /// Lines under the last item, the last one closing the block.
+    Note(Vec<String>),
     Nothing,
+}
+
+/// Where the summaries left behind land: the note, or each of them.
+pub fn landing(items: &[Item]) -> Vec<String> {
+    match items {
+        [one] => vec![format!(
+            "the summary goes on in the background and lands in {}",
+            one.note
+        )],
+        _ => std::iter::once("the summaries go on in the background and land in their notes:".to_string())
+            .chain(items.iter().map(|i| format!("  {}", i.note)))
+            .collect(),
+    }
 }
 
 /// The lines of the watch. `spin`: the spinner's frame, `None` for a still
@@ -222,7 +239,12 @@ pub fn render(
             ui::corner(),
             ui::dim("esc continue in the background")
         )),
-        Footer::Note(t) => lines.push(format!(" {} {t}", ui::corner())),
+        Footer::Note(ts) => {
+            for (i, t) in ts.iter().enumerate() {
+                let edge = if i + 1 == ts.len() { ui::corner() } else { ui::bar() };
+                lines.push(format!(" {edge} {t}"));
+            }
+        }
         Footer::Nothing => {}
     }
     lines
@@ -271,8 +293,9 @@ fn redraw(out: &mut impl Write, drawn: &mut usize, lines: &[String]) {
     *drawn = rows;
 }
 
+/// A command or the path of a note: never shortened.
 fn is_command(line: &str) -> bool {
-    line.contains("harness summarize")
+    line.contains("harness summarize") || line.ends_with(".md")
 }
 
 /// Prints only the lines that are new or changed, never moving the cursor.
@@ -321,6 +344,7 @@ mod tests {
             title: "Sandbox and Solver move".into(),
             result: "success".into(),
             usually_ms: Some(70_000),
+            note: "~/Reflection/Logbook/1. Stream/claude-52a9bd98.md".into(),
         }
     }
 
@@ -339,6 +363,36 @@ mod tests {
             attempt: 1,
             ..Progress::default()
         }
+    }
+
+    #[test]
+    fn a_summary_left_behind_names_its_note() {
+        ui::plain_for_tests();
+        let one = item();
+        let l = render(&[item()], &[None], None, false, &Footer::Note(landing(&[one])), 0);
+        assert_eq!(
+            l.last().unwrap(),
+            " \\ the summary goes on in the background and lands in ~/Reflection/Logbook/1. Stream/claude-52a9bd98.md"
+        );
+        let mut two = item();
+        two.note = "~/Reflection/Logbook/1. Stream/codex-01a2.md".into();
+        let l = render(
+            &[item(), two.clone()],
+            &[None, None],
+            None,
+            false,
+            &Footer::Note(landing(&[item(), two])),
+            0,
+        );
+        assert_eq!(
+            l[l.len() - 3..],
+            [
+                " | the summaries go on in the background and land in their notes:",
+                " |   ~/Reflection/Logbook/1. Stream/claude-52a9bd98.md",
+                " \\   ~/Reflection/Logbook/1. Stream/codex-01a2.md",
+            ]
+        );
+        assert!(is_command(&l[l.len() - 1]), "a path is never cut");
     }
 
     #[test]
