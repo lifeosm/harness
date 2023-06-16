@@ -75,15 +75,41 @@ pub fn codex_hooks() -> PathBuf {
     base.join("hooks.json")
 }
 
-/// Writes a file through a temporary sibling and a rename.
+/// Writes a file through a temporary sibling and a rename. A symlink, as a
+/// dotfiles manager makes, stays one: the file it ends at is replaced. A file
+/// that exists keeps its mode.
 pub fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    let path = &resolve_link(path);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, content)?;
-    std::fs::rename(&tmp, path)
+    let kept = match std::fs::metadata(path) {
+        Ok(m) => std::fs::set_permissions(&tmp, m.permissions()),
+        Err(_) => Ok(()),
+    };
+    let done = kept.and_then(|()| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// The file a chain of symlinks ends at, which may not exist yet; the path
+/// itself when it is not a symlink.
+fn resolve_link(path: &Path) -> PathBuf {
+    let mut p = path.to_path_buf();
+    // As many as the kernel follows before it calls it a loop.
+    for _ in 0..32 {
+        match std::fs::read_link(&p) {
+            Ok(target) if target.is_absolute() => p = target,
+            Ok(target) => p = p.parent().unwrap_or(Path::new("/")).join(target),
+            Err(_) => break,
+        }
+    }
+    p
 }
 
 /// Keeps a copy of `bytes`, the content of the file `name`, in `dir` as
@@ -153,5 +179,42 @@ mod tests {
         // A directory that cannot be made is an error, and no copy is claimed.
         std::fs::write(dir.path().join("file"), "").unwrap();
         assert!(backup_at(&dir.path().join("file/b"), "x", b"y", "1").is_err());
+    }
+
+    #[test]
+    fn a_write_goes_through_a_symlink_and_keeps_the_mode() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let dots = dir.path().join("dotfiles/claude");
+        let home = dir.path().join("home/.claude");
+        std::fs::create_dir_all(&dots).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let real = dots.join("settings.json");
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // A relative link, as stow makes, to an absolute one.
+        let rel = home.join("settings.json");
+        symlink("../../dotfiles/claude/settings.json", &rel).unwrap();
+        let abs = dir.path().join("abs.json");
+        symlink(&rel, &abs).unwrap();
+        write_atomic(&abs, "{\"a\": 1}").unwrap();
+        assert!(std::fs::symlink_metadata(&abs).unwrap().file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(&rel).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "{\"a\": 1}");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        // A plain file keeps its mode too; a new one gets the default.
+        let plain = dir.path().join("config.toml");
+        std::fs::write(&plain, "").unwrap();
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&plain, "x").unwrap();
+        assert_eq!(std::fs::metadata(&plain).unwrap().permissions().mode() & 0o777, 0o640);
+        write_atomic(&dir.path().join("new/file"), "y").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("new/file")).unwrap(), "y");
+        // No temporary file is left behind.
+        assert!(
+            std::fs::read_dir(&dots)
+                .unwrap()
+                .all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp"))
+        );
     }
 }
