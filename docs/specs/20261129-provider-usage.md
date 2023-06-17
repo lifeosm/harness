@@ -1,7 +1,7 @@
 ---
 uid: d702ee61-a7ac-4849-a1b7-e41f0280a810
 timestamp: 2026-11-29T09:12:03Z
-model: claude-opus-5.5
+model: claude-opus-5.5-high
 ---
 
 # summary: one shape for the usage and the time of both providers
