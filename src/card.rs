@@ -451,6 +451,7 @@ struct Guard;
 impl Guard {
     fn enter() -> Result<Guard> {
         terminal::enable_raw_mode()?;
+        crate::signals::raw(true);
         let g = Guard;
         execute!(std::io::stderr(), event::EnableBracketedPaste)?;
         Ok(g)
@@ -462,6 +463,7 @@ impl Drop for Guard {
         let mut err = std::io::stderr();
         let _ = execute!(err, event::DisableBracketedPaste, cursor::Show);
         let _ = terminal::disable_raw_mode();
+        crate::signals::raw(false);
         let _ = err.flush();
     }
 }
@@ -489,10 +491,7 @@ pub struct Fallback {
 /// Runs the card until the human chooses. A fallback means: ask by line.
 pub fn ask(facts: Facts) -> std::result::Result<Outcome, Fallback> {
     let mut card = Card::new(facts);
-    let r = run(&mut card);
-    // Gone, whichever way it ended: a signal has nothing to clear.
-    crate::signals::card_at(None);
-    r.map_err(|error| Fallback {
+    run(&mut card).map_err(|error| Fallback {
         error,
         focus: RESULTS[card.focus].to_string(),
         // An emptied reason the note had is a reason cleared: `Some("")`.
@@ -510,7 +509,6 @@ fn run(card: &mut Card) -> Result<Outcome> {
         },
     )?;
     let outcome = loop {
-        crate::signals::card_at(Some(t.get_frame().area().y));
         let mut caret = None;
         t.draw(|f| {
             caret = card.view(f, f.area());
@@ -521,7 +519,13 @@ fn run(card: &mut Card) -> Result<Outcome> {
         if caret.is_none() {
             t.hide_cursor()?;
         }
-        match event::read()? {
+        // Asked to stop by a signal: leave the card as Ctrl-C would.
+        let Some(ev) = next_event()? else {
+            clear(&mut t)?;
+            drop(guard);
+            return Ok(Outcome::Cancel);
+        };
+        match ev {
             Event::Key(k) => card.update(Msg::Key(k)),
             Event::Paste(s) => card.update(Msg::Paste(s)),
             Event::Resize(w, h) => {
@@ -542,9 +546,23 @@ fn run(card: &mut Card) -> Result<Outcome> {
     Ok(outcome)
 }
 
+/// The next event, or `None` once harness is asked to stop.
+fn next_event() -> Result<Option<Event>> {
+    loop {
+        if crate::signals::asked_to_stop() {
+            return Ok(None);
+        }
+        match event::poll(std::time::Duration::from_millis(100)) {
+            Ok(true) => return Ok(Some(event::read()?)),
+            Ok(false) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 /// Clears the card and leaves the cursor where it began, for the receipt.
 fn clear(t: &mut Terminal<CrosstermBackend<std::io::Stderr>>) -> Result<()> {
-    crate::signals::card_at(None);
     let top = t.get_frame().area().y;
     t.clear()?;
     t.set_cursor_position((0, top))?;

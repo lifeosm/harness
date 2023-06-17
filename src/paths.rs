@@ -79,18 +79,31 @@ pub fn codex_hooks() -> PathBuf {
 /// dotfiles manager makes, stays one: the file it ends at is replaced. A file
 /// that exists keeps its mode.
 pub fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
-    let path = &resolve_link(path);
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = &resolve_link(path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, content)?;
-    let kept = match std::fs::metadata(path) {
-        Ok(m) => std::fs::set_permissions(&tmp, m.permissions()),
-        Err(_) => Ok(()),
+    let mode = match std::fs::metadata(path) {
+        Ok(m) => Some(m.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
     };
-    let done = kept.and_then(|()| std::fs::rename(&tmp, path));
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create(true).truncate(true);
+    // A file that exists may be private: on the way its content is never
+    // readable by more than its owner.
+    if mode.is_some() {
+        open.mode(0o600);
+    }
+    let done = open
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(content.as_bytes()))
+        .and_then(|()| mode.map_or(Ok(()), |m| std::fs::set_permissions(&tmp, m)))
+        .and_then(|()| std::fs::rename(&tmp, path));
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -98,30 +111,44 @@ pub fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
 }
 
 /// The file a chain of symlinks ends at, which may not exist yet; the path
-/// itself when it is not a symlink.
-fn resolve_link(path: &Path) -> PathBuf {
+/// itself when it is not a symlink. A loop, or a link that cannot be read,
+/// is an error, so nothing is written in place of the link.
+fn resolve_link(path: &Path) -> std::io::Result<PathBuf> {
     let mut p = path.to_path_buf();
     // As many as the kernel follows before it calls it a loop.
     for _ in 0..32 {
-        match std::fs::read_link(&p) {
-            Ok(target) if target.is_absolute() => p = target,
-            Ok(target) => p = p.parent().unwrap_or(Path::new("/")).join(target),
-            Err(_) => break,
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let target = std::fs::read_link(&p)?;
+                p = if target.is_absolute() {
+                    target
+                } else {
+                    p.parent().unwrap_or(Path::new("/")).join(target)
+                };
+            }
+            Ok(_) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(p),
+            Err(e) => return Err(e),
         }
     }
-    p
+    Err(std::io::Error::other(format!(
+        "{}: too many symlinks, or a loop",
+        path.display()
+    )))
 }
 
 /// Keeps a copy of `bytes`, the content of the file `name`, in `dir` as
 /// `<name>.<stamp>`, and returns its path. A copy of that name already there
-/// is never replaced: the next one gets `.1`, `.2` and so on after it.
-pub fn backup(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+/// is never replaced: the next one gets `.1`, `.2` and so on after it. The
+/// copy is no more readable than the file: it gets `mode`, the file's.
+pub fn backup(dir: &Path, name: &str, bytes: &[u8], mode: u32) -> std::io::Result<PathBuf> {
     let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S").to_string();
-    backup_at(dir, name, bytes, &stamp)
+    backup_at(dir, name, bytes, mode, &stamp)
 }
 
-fn backup_at(dir: &Path, name: &str, bytes: &[u8], stamp: &str) -> std::io::Result<PathBuf> {
+fn backup_at(dir: &Path, name: &str, bytes: &[u8], mode: u32, stamp: &str) -> std::io::Result<PathBuf> {
     use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(dir)?;
     let base = format!("{name}.{stamp}");
     for n in 0..1000 {
@@ -130,7 +157,12 @@ fn backup_at(dir: &Path, name: &str, bytes: &[u8], stamp: &str) -> std::io::Resu
         } else {
             dir.join(format!("{base}.{n}"))
         };
-        let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        let open = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode & 0o777)
+            .open(&path);
+        let mut f = match open {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -167,18 +199,21 @@ mod tests {
     fn a_backup_never_replaces_an_earlier_one() {
         let dir = tempfile::tempdir().unwrap();
         let b = dir.path().join("backups");
-        let first = backup_at(&b, "settings.json", b"{\"a\": 1}\n", "20261129T130512").unwrap();
-        let second = backup_at(&b, "settings.json", b"{}\n", "20261129T130512").unwrap();
-        let third = backup_at(&b, "settings.json", b"", "20261129T130512").unwrap();
+        let first = backup_at(&b, "settings.json", b"{\"a\": 1}\n", 0o600, "20261129T130512").unwrap();
+        let second = backup_at(&b, "settings.json", b"{}\n", 0o644, "20261129T130512").unwrap();
+        let third = backup_at(&b, "settings.json", b"", 0o644, "20261129T130512").unwrap();
         assert_eq!(first, b.join("settings.json.20261129T130512"));
         assert_eq!(second, b.join("settings.json.20261129T130512.1"));
         assert_eq!(third, b.join("settings.json.20261129T130512.2"));
         assert_eq!(std::fs::read(&first).unwrap(), b"{\"a\": 1}\n");
         assert_eq!(std::fs::read(&second).unwrap(), b"{}\n");
         assert_eq!(std::fs::read(&third).unwrap(), b"");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&first), 0o600, "a private file's copy is private");
         // A directory that cannot be made is an error, and no copy is claimed.
         std::fs::write(dir.path().join("file"), "").unwrap();
-        assert!(backup_at(&dir.path().join("file/b"), "x", b"y", "1").is_err());
+        assert!(backup_at(&dir.path().join("file/b"), "x", b"y", 0o644, "1").is_err());
     }
 
     #[test]
@@ -210,6 +245,13 @@ mod tests {
         assert_eq!(std::fs::metadata(&plain).unwrap().permissions().mode() & 0o777, 0o640);
         write_atomic(&dir.path().join("new/file"), "y").unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join("new/file")).unwrap(), "y");
+        // A loop of links is an error, and the link stays.
+        let a = dir.path().join("loop-a");
+        let b = dir.path().join("loop-b");
+        symlink(&b, &a).unwrap();
+        symlink(&a, &b).unwrap();
+        assert!(write_atomic(&a, "z").is_err());
+        assert!(std::fs::symlink_metadata(&a).unwrap().file_type().is_symlink());
         // No temporary file is left behind.
         assert!(
             std::fs::read_dir(&dots)

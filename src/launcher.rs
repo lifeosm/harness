@@ -1,11 +1,19 @@
 //! `harness with claude|codex [args]`: runs the agent as a child with a token,
 //! then asks the human for the result in the same terminal.
 
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{IsTerminal, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::Command;
 
 use anyhow::Result;
+
+/// A line on stderr that never panics: after a hangup the terminal is gone,
+/// and the exit code must stay the agent's.
+macro_rules! say {
+    ($($t:tt)*) => {{
+        let _ = writeln!(std::io::stderr(), $($t)*);
+    }};
+}
 
 use crate::card;
 use crate::config::Config;
@@ -62,7 +70,7 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
         Err(e) => {
             signals::restore_interrupts(old);
             let _ = std::fs::remove_file(state::launch_path(&token));
-            eprintln!("harness: cannot run {agent}: {e}");
+            say!("harness: cannot run {agent}: {e}");
             return Ok(127);
         }
     };
@@ -78,13 +86,21 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
 
     // From here on the exit code is the agent's, whatever happens to harness.
     // Ctrl-C stays ignored until harness is done, so an interrupted line
-    // prompt cannot take the agent's exit code away; SIGTERM and SIGHUP
-    // restore the terminal and end harness with that code.
-    let terminate = signals::on_terminate_exit(termios.0, code);
+    // prompt cannot take the agent's exit code away; SIGTERM and SIGHUP ask
+    // harness to stop, and it ends with that code.
+    let terminate = signals::on_terminate_exit(termios.0, code, || {
+        // The summaries of the verdicts saved, which this run did not start.
+        let _ = summary::spawn_background(&[]);
+    });
     if let Err(e) = contained(|| after(&cfg, &token, launch, &cwd, ran, &termios, no_wait)) {
         termios.restore();
         state::log(&format!("after {agent}: {e:#}"));
-        eprintln!("harness: {e:#}");
+        say!("harness: {e:#}");
+        // A verdict saved before the failure still gets its summary.
+        let _ = summary::spawn_background(&[]);
+    }
+    if signals::asked_to_stop() {
+        termios.restore();
     }
     signals::restore_terminate(terminate);
     signals::restore_interrupts(old);
@@ -142,7 +158,7 @@ fn after(
         termios.flush_input();
     }
     for key in roots.iter().filter(|k| store::note_path(&cfg, k).exists()) {
-        if !ask || cancelled {
+        if !ask || cancelled || signals::asked_to_stop() {
             continue;
         }
         let facts = facts(&cfg, key, (!several).then_some(ran));
@@ -166,45 +182,59 @@ fn after(
         match answer {
             Ok(Some((result, why))) => {
                 // An error on one session leaves the others to be summarized.
-                let changed = match store::mark_if_changed(&cfg, key, &result, why.as_deref()) {
+                let saved = signals::saving(|| store::mark_if_changed(&cfg, key, &result, why.as_deref()));
+                let changed = match saved {
                     Ok(c) => c,
                     Err(e) => {
-                        eprintln!("harness: {key}: {e:#}");
+                        say!("harness: {key}: {e:#}");
                         continue;
                     }
                 };
-                for l in card::receipt(&facts, &result, why.as_deref(), changed) {
-                    eprintln!("{l}");
-                }
-                if let Ok(n) = store::read(&store::note_path(&cfg, key)) {
-                    eprintln!("{}", store::resume_line(&n, key, cwd));
-                }
                 if changed && result != "wip" {
                     marked.push(key.clone());
                 } else if !changed {
                     // A resumed session keeps its verdict; its name may be new,
-                    // and its summary behind.
-                    if let Err(e) = store::refresh_title(&cfg, key) {
-                        eprintln!("harness: {key}: {e:#}");
+                    // and its summary behind. Both are saved as one step.
+                    let (title, request) = signals::saving(|| {
+                        let title = store::refresh_title(&cfg, key);
+                        let behind = store::read(&store::note_path(&cfg, key)).is_ok_and(|n| store::summary_behind(&n));
+                        (title, behind.then(|| store::request_summary(&cfg, key)))
+                    });
+                    if let Err(e) = title {
+                        say!("harness: {key}: {e:#}");
                     }
-                    if store::read(&store::note_path(&cfg, key)).is_ok_and(|n| store::summary_behind(&n)) {
-                        match store::request_summary(&cfg, key) {
-                            Ok(()) => marked.push(key.clone()),
-                            Err(e) => eprintln!("harness: {key}: {e:#}"),
-                        }
+                    match request {
+                        Some(Ok(())) => marked.push(key.clone()),
+                        Some(Err(e)) => say!("harness: {key}: {e:#}"),
+                        None => {}
+                    }
+                }
+                // A verdict given is saved, and its summary due, even when a
+                // signal came meanwhile; then the terminal may be gone, and
+                // nothing is printed.
+                if !signals::asked_to_stop() {
+                    for l in card::receipt(&facts, &result, why.as_deref(), changed) {
+                        say!("{l}");
+                    }
+                    if let Ok(n) = store::read(&store::note_path(&cfg, key)) {
+                        say!("{}", store::resume_line(&n, key, cwd));
                     }
                 }
             }
+            // Asked to stop by a signal: the terminal may be gone.
+            Ok(None) if signals::asked_to_stop() => {}
             Ok(None) => {
                 for l in card::receipt(&facts, &facts.current, None, false) {
-                    eprintln!("{l}");
+                    say!("{l}");
                 }
             }
-            Err(e) => eprintln!("harness: {e:#}"),
+            Err(e) => say!("harness: {e:#}"),
         }
     }
     termios.restore();
-    if marked.is_empty() {
+    // The summaries of the verdicts saved start even when a signal asked
+    // harness to stop; then nothing more is shown.
+    if marked.is_empty() || signals::asked_to_stop() {
         let _ = summary::spawn_background(&marked);
         return Ok(());
     }
@@ -212,7 +242,7 @@ fn after(
     let worker = summary::spawn_background(&marked);
     if worker.is_none() {
         for key in &marked {
-            eprintln!(
+            say!(
                 " {} harness: the summary could not start; retry: harness summarize {key}",
                 ui::fail()
             );
@@ -223,9 +253,9 @@ fn after(
     if !ask || no_wait || !cfg.summary.wait {
         for (i, l) in watch::landing(&items).iter().enumerate() {
             if i == 0 {
-                eprintln!(" {} harness: {l}", ui::mark());
+                say!(" {} harness: {l}", ui::mark());
             } else {
-                eprintln!("           {l}");
+                say!("           {l}");
             }
         }
         return Ok(());
@@ -296,9 +326,18 @@ fn ask_result(
         .map(|r| if *r == current { format!("[{r}]") } else { r.to_string() })
         .collect();
     loop {
+        if signals::asked_to_stop() {
+            return Ok(None);
+        }
         write!(err, "\nharness · {title} · {project}\nResult {}: ", options.join(" / "))?;
         err.flush()?;
-        let Some(line) = read_line()? else { return Ok(None) };
+        let Some(line) = read_line()? else {
+            if signals::asked_to_stop() {
+                // Off the prompt's line, for whatever the shell prints next.
+                let _ = writeln!(err);
+            }
+            return Ok(None);
+        };
         let Some(result) = parse_result(&line, &current) else {
             writeln!(err, "Type s, f or w, or press Enter for {current}.")?;
             continue;
@@ -312,6 +351,11 @@ fn ask_result(
             }
             err.flush()?;
             why = read_line()?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            // Asked to stop before the reason was given: nothing is saved.
+            if signals::asked_to_stop() {
+                let _ = writeln!(err);
+                return Ok(None);
+            }
             if why.is_none() {
                 // The card's draft, an emptied one included.
                 why = draft.map(|d| d.trim().to_string());
@@ -321,12 +365,10 @@ fn ask_result(
     }
 }
 
+/// A line of the prompt; `None` at the end of input or when a signal asked
+/// harness to stop.
 fn read_line() -> Result<Option<String>> {
-    let mut s = String::new();
-    if std::io::stdin().lock().read_line(&mut s)? == 0 {
-        return Ok(None);
-    }
-    Ok(Some(s))
+    Ok(signals::read_line()?)
 }
 
 /// Enter keeps the current result; a prefix picks one.

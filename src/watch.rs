@@ -62,7 +62,9 @@ pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline:
         let gone = worker
             .as_mut()
             .is_none_or(|c| c.try_wait().map(|s| s.is_some()).unwrap_or(true));
-        let end = if all_done {
+        let end = if crate::signals::asked_to_stop() {
+            Some(End::Detached)
+        } else if all_done {
             Some(End::Finished)
         } else if gone
             && start.elapsed() > Duration::from_millis(300)
@@ -108,11 +110,14 @@ pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline:
         )]),
         _ => Footer::Note(landing(items)),
     };
-    let lines = render(items, &states, None, motion, &footer, progress::now_ms());
-    if motion {
-        redraw(&mut out, &mut drawn, &lines);
-    } else {
-        append(&mut out, &mut last_text, &lines);
+    // Asked to stop by a signal, the terminal may be gone: nothing more is drawn.
+    if !crate::signals::asked_to_stop() {
+        let lines = render(items, &states, None, motion, &footer, progress::now_ms());
+        if motion {
+            redraw(&mut out, &mut drawn, &lines);
+        } else {
+            append(&mut out, &mut last_text, &lines);
+        }
     }
     drop(raw);
     end
@@ -317,6 +322,7 @@ struct RawGuard(bool);
 impl RawGuard {
     fn enter(hide: bool) -> Option<RawGuard> {
         terminal::enable_raw_mode().ok()?;
+        crate::signals::raw(true);
         if hide {
             let _ = queue!(std::io::stderr(), cursor::Hide);
         }
@@ -331,6 +337,7 @@ impl Drop for RawGuard {
         }
         let _ = std::io::stderr().flush();
         let _ = terminal::disable_raw_mode();
+        crate::signals::raw(false);
     }
 }
 

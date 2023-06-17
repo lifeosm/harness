@@ -50,6 +50,12 @@ pub fn detect(env: impl Fn(&str) -> Option<String>) -> Mode {
     Mode { tier, unicode }
 }
 
+/// `m` for output that goes to `tty` or not: a pipe or a file gets the same
+/// words and marks without styles.
+pub fn for_output(m: Mode, tty: bool) -> Mode {
+    if tty { m } else { Mode { tier: Tier::None, ..m } }
+}
+
 pub fn mode() -> Mode {
     *MODE.get_or_init(|| detect(|k| std::env::var(k).ok()))
 }
@@ -324,6 +330,9 @@ mod tests {
         assert_eq!(dumb.tier, Tier::None);
         assert!(!dumb.unicode);
         assert!(!detect(env(&[("TERM", "xterm"), ("LANG", "C")])).unicode);
+        let piped = for_output(m, false);
+        assert_eq!((piped.tier, piped.unicode), (Tier::None, true), "a pipe gets no styles");
+        assert_eq!(for_output(m, true).tier, Tier::TrueColor);
     }
 
     #[test]

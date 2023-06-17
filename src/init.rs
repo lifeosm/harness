@@ -104,6 +104,11 @@ impl Term for Console {
     }
 }
 
+/// The mode of this terminal, without styles when stdout is not one.
+fn stdout_mode() -> ui::Mode {
+    ui::for_output(ui::mode(), std::io::stdout().is_terminal())
+}
+
 pub fn run(yes: bool, no_hooks: bool) -> Result<()> {
     let ctx = Ctx {
         home: paths::home(),
@@ -113,7 +118,7 @@ pub fn run(yes: bool, no_hooks: bool) -> Result<()> {
         bin: hook_bin().map_err(|e| format!("{e:#}")),
         hooks: !no_hooks,
         yes,
-        mode: ui::mode(),
+        mode: stdout_mode(),
     };
     execute(&ctx, &mut Console)
 }
@@ -209,7 +214,9 @@ fn finish(term: &mut dyn Term, m: ui::Mode, rows: &[Row], steps: &[Step]) -> Res
 
 /// Writes a new config, or offers the proposal to the one there.
 fn config_step(ctx: &Ctx, term: &mut dyn Term, shown: &mut Vec<String>) -> Result<Row> {
-    let proposal = propose(&ctx.home, &ctx.fetch);
+    // The Logbook harness itself makes is no vault to name a rule after.
+    let memory = Config::load_from(&ctx.config).unwrap_or_default().memory;
+    let proposal = propose(&ctx.home, &ctx.fetch, &paths::expand_in(&ctx.home, &memory));
     if ctx.config.exists() {
         return update_config(ctx, term, &proposal, shown);
     }
@@ -344,7 +351,7 @@ fn shown(home: &Path, p: &Path) -> String {
 /// Reads the layout from the maintainer's `fetch.toml` when it exists,
 /// otherwise from the folders it finds: `~/Development/<group>/<owner>/<repo>`,
 /// the Reflection vaults, Sparkle.
-pub fn propose(home: &Path, fetch: &Path) -> Proposal {
+pub fn propose(home: &Path, fetch: &Path, logbook: &Path) -> Proposal {
     let mut p = Proposal::default();
     let expand = |s: &str| match s.strip_prefix("~/") {
         Some(rest) => home.join(rest),
@@ -403,7 +410,7 @@ pub fn propose(home: &Path, fetch: &Path) -> Proposal {
         p.aliases.insert(shown(home, root), format!("@{name}"));
     }
     let reflection = home.join("Reflection");
-    if !subdirs(&reflection).is_empty() {
+    if subdirs(&reflection).iter().any(|d| d != logbook) {
         p.rules.push(Rule {
             path: format!("{}/{{{{.Name}}}}", shown(home, &reflection)),
             alias: "@{{.Name}}".into(),
@@ -502,8 +509,8 @@ fn update_config(ctx: &Ctx, term: &mut dyn Term, proposal: &Proposal, shown: &mu
     if serde_json::to_value(&got)? != serde_json::to_value(&want)? {
         bail!("the config could not be edited safely; add the lines above by hand");
     }
-    let backup = paths::backup(&backups(), &file_name(path), text.as_bytes())
-        .with_context(|| format!("back up {}; the config is left as it was", path.display()))?;
+    let backup = paths::backup(&backups(), &file_name(path), text.as_bytes(), mode_of(path))
+        .with_context(|| format!("back up {}; the config is left as it was", paths::abbrev(path)))?;
     paths::write_atomic(path, &new)?;
     let done = say("_ added", "_ dropped", ", ");
     Ok(Row::new("config", State::Changed, done)
@@ -618,6 +625,12 @@ fn create_new(path: &Path, content: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// The mode of a file, for its copy; a private one if it cannot be read.
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode())
+}
+
 /// Where the copies of the files harness changes are kept.
 fn backups() -> PathBuf {
     paths::state_dir().join("backups")
@@ -670,48 +683,62 @@ fn handler(command: &str) -> Value {
 /// Puts the harness hooks into a hooks object. A harness handler already
 /// there is updated where it stands: Codex keys the trust of a hook by its
 /// event, its group and its handler index (`discovery.rs` at rust-v0.172.0),
-/// so moving it would untrust it and every hook after it. Only its type and
-/// command are set; a timeout or a status message it has stay, since Codex
-/// hashes them too. An event without a harness handler gets one in a group of
-/// its own at the end; a second harness handler in an event goes.
-pub fn add_hooks(hooks: &mut Map<String, Value>, command: &str) {
+/// so moving or removing one would untrust it and every hook after it. Only
+/// its type and command are set; whatever else it has, or lacks, stays,
+/// since Codex hashes that too. A second harness handler in an event is
+/// updated as well, not removed: removing it would move the hooks after it,
+/// and the hooks are idempotent. An event without a harness handler that
+/// runs on every occurrence, none at all or one under a narrower matcher,
+/// gets one in a group of its own at the end. An event that is not a list is an
+/// error, and the caller writes nothing.
+pub fn add_hooks(hooks: &mut Map<String, Value>, command: &str) -> Result<()> {
+    let agent = command.rsplit(' ').next().unwrap_or("");
+    if let Some(e) = EVENTS
+        .iter()
+        .find(|e| hooks.get(**e).is_some_and(|v| !v.is_null() && !v.is_array()))
+    {
+        bail!("hooks.{e} is not a list; fix it by hand, then run this again");
+    }
     for event in EVENTS {
-        let list = hooks.entry(event).or_insert_with(|| Value::Array(vec![]));
+        let list = hooks.entry(event).or_insert(Value::Null);
+        if list.is_null() {
+            *list = json!([]);
+        }
         let Some(groups) = list.as_array_mut() else { continue };
         let mut seen = false;
-        let mut emptied = vec![false; groups.len()];
-        for (i, g) in groups.iter_mut().enumerate() {
+        for g in groups.iter_mut() {
+            let all = for_every(agent, event, g);
             let Some(hs) = g.get_mut("hooks").and_then(Value::as_array_mut) else {
                 continue;
             };
-            let before = hs.len();
-            hs.retain_mut(|h| {
-                if !is_ours(h) {
-                    return true;
-                }
-                if seen {
-                    return false;
-                }
-                seen = true;
+            for h in hs.iter_mut().filter(|h| is_ours(h)) {
+                // One under a narrower matcher stays, and gets company.
+                seen |= all;
                 if let Some(o) = h.as_object_mut() {
                     o.insert("type".into(), json!("command"));
                     o.insert("command".into(), json!(command));
-                    o.entry("timeout").or_insert(json!(10));
-                    o.entry("statusMessage").or_insert(json!(STATUS));
                 }
-                true
-            });
-            emptied[i] = before > 0 && hs.is_empty();
+            }
         }
-        // Only a group this emptied goes; any other keeps its place.
-        let mut i = 0;
-        groups.retain(|_| {
-            i += 1;
-            !emptied[i - 1]
-        });
         if !seen {
             groups.push(json!({"hooks": [handler(command)]}));
         }
+    }
+    Ok(())
+}
+
+/// Whether a group's hooks run on every occurrence of the event: no
+/// matcher, `""` or `"*"`; `null` too in Codex, which reads it as none
+/// (Claude Code documents no `null`). `Stop` takes no matcher in either.
+fn for_every(agent: &str, event: &str, group: &Value) -> bool {
+    if event == "Stop" {
+        return true;
+    }
+    match group.get("matcher") {
+        None => true,
+        Some(Value::String(m)) => m.is_empty() || m == "*",
+        Some(Value::Null) => agent == "codex",
+        Some(_) => false,
     }
 }
 
@@ -753,7 +780,7 @@ fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>)
     let hooks = hooks
         .as_object_mut()
         .with_context(|| format!("hooks in {} is not an object", paths::abbrev(path)))?;
-    f(hooks)?;
+    f(hooks).with_context(|| paths::abbrev(path))?;
     if hooks.is_empty() && !had_empty {
         obj.remove("hooks");
     }
@@ -767,7 +794,7 @@ fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>)
     let mut backup = None;
     if path.exists() {
         backup = Some(
-            paths::backup(&backups(), &file_name(path), text.as_bytes())
+            paths::backup(&backups(), &file_name(path), text.as_bytes(), mode_of(path))
                 .with_context(|| format!("back up {}; it is left as it was", paths::abbrev(path)))?,
         );
     }
@@ -811,8 +838,7 @@ fn install_one(agent: &'static str, path: &Path, bin: &str) -> Result<HookStep> 
             .values()
             .flat_map(|g| g.as_array().into_iter().flatten())
             .any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(is_ours)));
-        add_hooks(h, &command);
-        Ok(())
+        add_hooks(h, &command)
     })?;
     let state = match edit.state {
         State::Unchanged => State::Unchanged,
@@ -891,8 +917,8 @@ pub fn check(agent: &str, path: &Path, bin: &str) -> Check {
         .flat_map(|g| g.as_array().cloned().unwrap_or_default())
         .any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(is_ours)));
     let mut after = hooks.clone();
-    add_hooks(&mut after, &format!("{bin} hook {agent}"));
-    if after == hooks {
+    let fine = add_hooks(&mut after, &format!("{bin} hook {agent}")).is_ok();
+    if fine && after == hooks {
         Check::Installed
     } else if ours {
         Check::Stale
@@ -988,11 +1014,17 @@ fn hooks_command(
 
 pub fn install() -> Result<()> {
     let bin = hook_bin().map_err(|e| format!("{e:#}"));
-    hooks_command("install", ui::mode(), &mut Console, &settings(), &bin)
+    hooks_command("install", stdout_mode(), &mut Console, &settings(), &bin)
 }
 
 pub fn uninstall() -> Result<()> {
-    hooks_command("uninstall", ui::mode(), &mut Console, &settings(), &Err(String::new()))
+    hooks_command(
+        "uninstall",
+        stdout_mode(),
+        &mut Console,
+        &settings(),
+        &Err(String::new()),
+    )
 }
 
 pub fn status() -> Result<()> {
@@ -1041,8 +1073,8 @@ mod tests {
             "Stop": [{"hooks": [{"type": "command", "command": "/x/plannotator"}]}]
         });
         let h = v.as_object_mut().unwrap();
-        add_hooks(h, "/a/harness hook codex");
-        add_hooks(h, "/b/harness hook codex");
+        add_hooks(h, "/a/harness hook codex").unwrap();
+        add_hooks(h, "/b/harness hook codex").unwrap();
         assert_eq!(h["Stop"].as_array().unwrap().len(), 2);
         assert_eq!(h["SessionStart"][0]["hooks"][0]["command"], "/b/harness hook codex");
         assert_eq!(h["SessionStart"][0]["hooks"][0]["statusMessage"], STATUS);
@@ -1082,7 +1114,7 @@ mod tests {
         });
         let h = v.as_object_mut().unwrap();
         let before = places(h);
-        add_hooks(h, "/opt/homebrew/bin/harness hook codex");
+        add_hooks(h, "/opt/homebrew/bin/harness hook codex").unwrap();
         assert_eq!(places(h)[..2], before[..], "both indexes kept");
         assert_eq!(h["Stop"][0]["hooks"][0]["command"], "/x/before");
         assert_eq!(h["Stop"][2]["hooks"][0]["command"], "/x/after");
@@ -1101,30 +1133,91 @@ mod tests {
         assert_eq!(h["PreToolUse"][0]["matcher"], "Bash");
         // The same command again changes nothing.
         let once = h.clone();
-        add_hooks(h, "/opt/homebrew/bin/harness hook codex");
+        add_hooks(h, "/opt/homebrew/bin/harness hook codex").unwrap();
         assert_eq!(*h, once);
     }
 
     #[test]
-    fn a_second_harness_handler_goes_and_odd_shapes_survive() {
+    fn a_second_harness_handler_stays_and_odd_shapes_survive() {
+        let foreign = json!({"type": "command", "command": "/x/after"});
+        let bare = json!({"type": "command", "command": "/old/harness hook claude"});
         let mut v = json!({
-            "Stop": [{"hooks": [handler("/a/harness hook claude")]}, {"hooks": [handler("/b/harness hook claude")]}, {"hooks": []}],
-            "SessionStart": "not a list",
+            "Stop": [{"hooks": [handler("/a/harness hook claude"), handler("/b/harness hook claude"), foreign.clone()]}, {"hooks": []}, {"hooks": [foreign.clone()]}],
+            "SessionStart": [{"hooks": [bare]}],
             "SubagentStart": [{"matcher": "x"}, 7, {"hooks": [1, "two"]}]
         });
         let h = v.as_object_mut().unwrap();
-        add_hooks(h, "/c/harness hook claude");
+        add_hooks(h, "/c/harness hook claude").unwrap();
+        // Nothing moves: both harness handlers are updated, the foreign ones
+        // keep their indexes, an empty group stays.
+        let c = handler("/c/harness hook claude");
         assert_eq!(
             h["Stop"],
-            json!([{"hooks": [handler("/c/harness hook claude")]}, {"hooks": []}])
+            json!([{"hooks": [c.clone(), c.clone(), foreign.clone()]}, {"hooks": []}, {"hooks": [foreign]}])
         );
-        assert_eq!(h["SessionStart"], "not a list");
+        // A handler without a timeout or a status message keeps lacking them.
+        assert_eq!(
+            h["SessionStart"],
+            json!([{"hooks": [{"type": "command", "command": "/c/harness hook claude"}]}])
+        );
         let sub = h["SubagentStart"].as_array().unwrap();
         assert_eq!(
             sub[..3],
             [json!({"matcher": "x"}), json!(7), json!({"hooks": [1, "two"]})]
         );
-        assert_eq!(sub[3], json!({"hooks": [handler("/c/harness hook claude")]}));
+        assert_eq!(sub[3], json!({"hooks": [c]}));
+    }
+
+    #[test]
+    fn a_harness_handler_under_a_narrower_matcher_gets_company() {
+        let narrow = |m: Value, c: &str| json!({"matcher": m, "hooks": [handler(c)]});
+        let mut v = json!({
+            "SessionStart": [narrow(json!("startup"), "/c/harness hook claude")],
+            "Stop": [narrow(json!("anything"), "/c/harness hook claude")],
+            "SubagentStart": [narrow(json!("*"), "/c/harness hook claude")]
+        });
+        let h = v.as_object_mut().unwrap();
+        add_hooks(h, "/c/harness hook claude").unwrap();
+        // It stays where it is; a group for every start follows it.
+        assert_eq!(
+            h["SessionStart"],
+            json!([narrow(json!("startup"), "/c/harness hook claude"), {"hooks": [handler("/c/harness hook claude")]}])
+        );
+        // Stop takes no matcher, and `*` means every one: nothing to add.
+        assert_eq!(h["Stop"].as_array().unwrap().len(), 1);
+        assert_eq!(h["SubagentStart"].as_array().unwrap().len(), 1);
+        // `null` is none in Codex; Claude Code does not document it.
+        let mut v = json!({"SessionStart": [narrow(Value::Null, "/c/harness hook codex")]});
+        add_hooks(v.as_object_mut().unwrap(), "/c/harness hook codex").unwrap();
+        assert_eq!(v["SessionStart"].as_array().unwrap().len(), 1);
+        let mut v = json!({"SessionStart": [narrow(Value::Null, "/c/harness hook claude")]});
+        add_hooks(v.as_object_mut().unwrap(), "/c/harness hook claude").unwrap();
+        assert_eq!(v["SessionStart"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_event_that_is_not_a_list_is_an_error_and_null_is_none() {
+        for bad in [json!("not a list"), json!({"hooks": []}), json!(3)] {
+            let mut v = json!({"Stop": bad.clone()});
+            let h = v.as_object_mut().unwrap();
+            let e = add_hooks(h, "/c/harness hook codex").unwrap_err();
+            assert!(e.to_string().contains("hooks.Stop is not a list"), "{e}");
+        }
+        let mut v = json!({"SessionStart": null, "Stop": null, "SubagentStart": null});
+        let h = v.as_object_mut().unwrap();
+        add_hooks(h, "/c/harness hook codex").unwrap();
+        assert_eq!(h["Stop"], json!([{"hooks": [handler("/c/harness hook codex")]}]));
+        // Such a file is not installed until it is fixed.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hooks.json");
+        std::fs::write(
+            &path,
+            r#"{"hooks":{"SessionStart":null,"Stop":null,"SubagentStart":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(check("codex", &path, "/c/harness"), Check::Missing);
+        std::fs::write(&path, r#"{"hooks":{"SessionStart":"x"}}"#).unwrap();
+        assert_eq!(check("codex", &path, "/c/harness"), Check::Missing);
     }
 
     #[test]
@@ -1136,7 +1229,7 @@ mod tests {
         let path = dir.path().join("hooks.json");
         let cmd = "/opt/homebrew/bin/harness hook codex";
         let made = edit_json(&path, |h| {
-            add_hooks(h, cmd);
+            add_hooks(h, cmd).unwrap();
             Ok(())
         })
         .unwrap();
@@ -1148,7 +1241,7 @@ mod tests {
         let compact = serde_json::to_string(&v).unwrap();
         std::fs::write(&path, &compact).unwrap();
         let again = edit_json(&path, |h| {
-            add_hooks(h, cmd);
+            add_hooks(h, cmd).unwrap();
             Ok(())
         })
         .unwrap();
@@ -1182,6 +1275,13 @@ mod tests {
         let home = dir.path();
         std::fs::create_dir_all(home.join("Reflection/Logbook")).unwrap();
         std::fs::create_dir_all(home.join("Development/public/me/x/.git")).unwrap();
+        // harness's own Logbook is no vault to name a rule after; another is.
+        let lone = propose(home, &home.join("none.toml"), &home.join("Reflection/Logbook"));
+        assert!(
+            lone.rules.iter().all(|r| !r.path.starts_with("~/Reflection")),
+            "{lone:?}"
+        );
+        std::fs::create_dir_all(home.join("Reflection/Mindset")).unwrap();
         let fetch = home.join("fetch.toml");
         std::fs::write(
             &fetch,
@@ -1201,7 +1301,8 @@ path = "~/Development/contrib/golang/tools"
 "#,
         )
         .unwrap();
-        let p = propose(home, &fetch);
+        let logbook = home.join("Reflection/Logbook");
+        let p = propose(home, &fetch, &logbook);
         let rules: Vec<(&str, &str)> = p.rules.iter().map(|r| (r.path.as_str(), r.alias.as_str())).collect();
         assert_eq!(
             rules,
@@ -1220,13 +1321,13 @@ path = "~/Development/contrib/golang/tools"
         // A fetch.toml without a workspace is no layout, not a crash.
         std::fs::write(&fetch, "[[repos]]\npath = \"~/x\"\n").unwrap();
         assert_eq!(
-            propose(home, &fetch).rules[0].path,
+            propose(home, &fetch, &logbook).rules[0].path,
             "~/Development/{{.Visibility}}/{{.Owner}}/{{.Repo}}"
         );
         std::fs::write(&fetch, "").unwrap();
-        let _ = propose(home, &fetch);
+        let _ = propose(home, &fetch, &logbook);
         // Without fetch.toml, the folders say the same.
-        let p2 = propose(home, &home.join("none.toml"));
+        let p2 = propose(home, &home.join("none.toml"), &logbook);
         assert_eq!(p2.rules[0], p.rules[0]);
         assert_eq!(p2.aliases["~/Development"], "@Development");
     }
@@ -1267,11 +1368,7 @@ path = "~/Development/contrib/golang/tools"
         let path = dir.path().join("settings.json");
         let v0 = "{\"model\": \"x\"}";
         std::fs::write(&path, v0).unwrap();
-        edit_json(&path, |h| {
-            add_hooks(h, "/a/harness hook claude");
-            Ok(())
-        })
-        .unwrap();
+        edit_json(&path, |h| add_hooks(h, "/a/harness hook claude")).unwrap();
         let v1 = std::fs::read_to_string(&path).unwrap();
         edit_json(&path, |h| {
             remove_hooks(h);
@@ -1678,14 +1775,41 @@ path = "~/Development/contrib/golang/tools"
         let bin = "/opt/homebrew/bin/harness";
         assert_eq!(check("codex", &path, bin), Check::Missing);
         let mut h = Map::new();
-        add_hooks(&mut h, "/opt/homebrew/Cellar/harness/0.1.0/bin/harness hook codex");
+        add_hooks(&mut h, "/opt/homebrew/Cellar/harness/0.1.0/bin/harness hook codex").unwrap();
         std::fs::write(&path, serde_json::to_string(&json!({"hooks": h})).unwrap()).unwrap();
         assert_eq!(check("codex", &path, bin), Check::Stale, "a Cellar path is not fine");
         let mut h = Map::new();
-        add_hooks(&mut h, "/opt/homebrew/bin/harness hook codex");
+        add_hooks(&mut h, "/opt/homebrew/bin/harness hook codex").unwrap();
         std::fs::write(&path, serde_json::to_string(&json!({"hooks": h})).unwrap()).unwrap();
         assert_eq!(check("codex", &path, bin), Check::Installed);
         assert_eq!(check("claude", &path, bin), Check::Stale, "another agent's command");
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_made_leaves_the_file_as_it_was() {
+        let h = Home::new();
+        // The folder of the copies cannot be made: a file stands there.
+        let state = h.path().join(".local/state/harness");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("backups"), "").unwrap();
+        let settings = h.path().join("settings.json");
+        std::fs::write(&settings, "{\"model\": \"x\"}").unwrap();
+        let e = edit_json(&settings, |h| add_hooks(h, "/a/harness hook claude")).unwrap_err();
+        assert!(format!("{e:#}").contains("back up"), "{e:#}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{\"model\": \"x\"}");
+        // The config too: its row fails and it keeps its bytes.
+        with_old_config(&h);
+        let mut ctx = h.ctx(NO_COLOR);
+        ctx.yes = true;
+        ctx.hooks = false;
+        let mut t = term(&[], true);
+        assert!(execute(&ctx, &mut t).is_err());
+        assert_eq!(std::fs::read_to_string(&ctx.config).unwrap(), OLD);
+        assert!(
+            t.out.iter().any(|l| l.starts_with("  ✘ config   failed")),
+            "{:?}",
+            t.out
+        );
     }
 
     #[test]

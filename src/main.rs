@@ -131,6 +131,16 @@ fn main() -> ExitCode {
     if let Cmd::Hook { agent } = &cli.command {
         return ExitCode::from(hook::run(agent) as u8);
     }
+    // A command that only prints ends quietly when its reader goes, as
+    // `head` expects, instead of a panic. Not a hook (exit 0 always), not
+    // `with` (the agent's exit code), not the worker, and not `key set`,
+    // whose pipe to `security` must report an error, not end harness.
+    let quiet_pipe = !matches!(cli.command, Cmd::With { .. } | Cmd::Summarize { log: true, .. })
+        && !matches!(&cli.command, Cmd::Key { action, .. } if action == "set");
+    if quiet_pipe {
+        // SAFETY: restoring the default of one signal before any thread starts.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     match run(cli.command) {
         Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
         Err(e) => {
@@ -171,35 +181,14 @@ fn run(cmd: Cmd) -> Result<i32> {
                     println!("{line}");
                 }
             };
-            let cfg = Config::load()?;
-            let mut keys = Vec::new();
-            for q in &sessions {
-                keys.push(store::find(&cfg, q)?);
-            }
-            if pending {
-                for k in summary::pending(&cfg) {
-                    if !keys.contains(&k) {
-                        keys.push(k);
-                    }
+            return match summarize(&sessions, pending, force, &say) {
+                // The worker's stderr is the log too, but unstamped.
+                Err(e) if log => {
+                    state::log(&format!("summarize: {e:#}"));
+                    Ok(1)
                 }
-            }
-            if keys.is_empty() && !pending {
-                bail!("name a session or pass --pending");
-            }
-            let mut failed = false;
-            for k in keys {
-                match summary::summarize(&cfg, &k, force) {
-                    Ok(m) => {
-                        failed |= m.starts_with("failed");
-                        say(format!("{k}: {m}"));
-                    }
-                    Err(e) => {
-                        failed = true;
-                        say(format!("{k}: {e:#}"));
-                    }
-                }
-            }
-            return Ok(failed as i32);
+                r => r,
+            };
         }
         Cmd::Prompt { action } => return prompt_cmd(&Config::load()?, &action),
         Cmd::Config { .. } => {
@@ -239,6 +228,39 @@ fn run(cmd: Cmd) -> Result<i32> {
         },
     }
     Ok(0)
+}
+
+/// `harness summarize`: each session's result goes to `say`.
+fn summarize(sessions: &[String], pending: bool, force: bool, say: &dyn Fn(String)) -> Result<i32> {
+    let cfg = Config::load()?;
+    let mut keys = Vec::new();
+    for q in sessions {
+        keys.push(store::find(&cfg, q)?);
+    }
+    if pending {
+        for k in summary::pending(&cfg) {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+    }
+    if keys.is_empty() && !pending {
+        bail!("name a session or pass --pending");
+    }
+    let mut failed = false;
+    for k in keys {
+        match summary::summarize(&cfg, &k, force) {
+            Ok(m) => {
+                failed |= m.starts_with("failed");
+                say(format!("{k}: {m}"));
+            }
+            Err(e) => {
+                failed = true;
+                say(format!("{k}: {e:#}"));
+            }
+        }
+    }
+    Ok(failed as i32)
 }
 
 /// The session `harness mark` runs in: the launcher's, or the agent's.

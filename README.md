@@ -63,9 +63,11 @@ harness with claude   # or: harness with codex [args]
   launcher; `harness hooks uninstall` removes the hooks.
 - `harness init` and `harness hooks install` put one handler into
   `SessionStart`, `Stop` and `SubagentStart` of each agent. Run again, they
-  update it where it stands, so Codex keeps the trust you gave it: Codex
-  keys the trust of a hook by its place and its definition. A file that
-  already says the same is not written. Before a write the old file is
+  update it where it stands, so no hook moves: Codex keys the trust of a hook
+  by its place and its definition, and keeps the trust you gave the hooks of
+  other tools and an unchanged harness hook; a changed command is asked
+  about again in `/hooks`. A file that already says the same is not
+  written. Before a write the old file is
   copied to `~/.local/state/harness/backups/<file>.<time>`, a copy per
   write; a settings file that is a symlink, as a dotfiles manager makes,
   stays one, and every file keeps its mode. The output says what each step

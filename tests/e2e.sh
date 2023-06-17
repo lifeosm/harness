@@ -63,25 +63,71 @@ codex_exec=(codex exec --skip-git-repo-check --dangerously-bypass-hook-trust -m 
 chmod +x "$work/nested.sh"
 cd "$work"
 
-# 0. hooks install and uninstall on files of their own: a reinstall writes
-# nothing and keeps a foreign hook where it stands, a symlink stays one.
-hooks_env=(env HARNESS_CLAUDE_SETTINGS="$sandbox/hk/claude.json" HARNESS_CODEX_HOOKS="$sandbox/hk/codex-link.json")
-mkdir -p "$sandbox/hk"
-printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/x/other"}]}]}}\n' >"$sandbox/hk/codex.json"
-ln -s codex.json "$sandbox/hk/codex-link.json"
+# 0. hooks install and uninstall on files of their own: an install keeps the
+# harness handler where it stands and a foreign hook after it, a reinstall
+# writes nothing, a symlink stays one.
+hk=$sandbox/hk
+hooks_env=(env HARNESS_STATE="$hk/state" HARNESS_CLAUDE_SETTINGS="$hk/claude.json" HARNESS_CODEX_HOOKS="$hk/codex-link.json")
+mkdir -p "$hk"
+printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"%s hook codex","timeout":10,"statusMessage":"LifeOS Harness"}]},{"hooks":[{"type":"command","command":"/x/other"}]}]}}\n' "$bin" >"$hk/codex.json"
+ln -s codex.json "$hk/codex-link.json"
 "${hooks_env[@]}" "$bin" hooks install >/dev/null || fail "hooks install"
-first=$(cat "$sandbox/hk/claude.json" "$sandbox/hk/codex.json")
+first=$(cat "$hk/claude.json" "$hk/codex.json")
+copies=$(ls "$hk/state/backups" | wc -l)
 out=$("${hooks_env[@]}" "$bin" hooks install) || fail "hooks install again"
 grep -q 'hooks    unchanged  Codex' <<<"$out" || fail "a reinstall is not unchanged"
-[ "$(cat "$sandbox/hk/claude.json" "$sandbox/hk/codex.json")" = "$first" ] || fail "a reinstall rewrote a file"
-[ -L "$sandbox/hk/codex-link.json" ] || fail "the symlinked settings file became a regular file"
-grep -q '"command": "/x/other"' "$sandbox/hk/codex.json" || fail "the foreign hook is gone"
+[ "$(cat "$hk/claude.json" "$hk/codex.json")" = "$first" ] || fail "a reinstall rewrote a file"
+[ "$(ls "$hk/state/backups" | wc -l)" -eq "$copies" ] || fail "a reinstall made a backup"
+[ -L "$hk/codex-link.json" ] || fail "the symlinked settings file became a regular file"
+python3 - "$hk/codex.json" "$bin hook codex" <<'EOP' || fail "a hook moved"
+import json, sys
+stop = json.load(open(sys.argv[1]))["hooks"]["Stop"]
+assert stop[0]["hooks"][0]["command"] == sys.argv[2], stop
+assert stop[1]["hooks"][0]["command"] == "/x/other", stop
+EOP
 out=$("${hooks_env[@]}" "$bin" hooks status) || fail "hooks status"
 grep -q 'codex-link.json: SessionStart, Stop, SubagentStart$' <<<"$out" || fail "hooks status: $out"
 "${hooks_env[@]}" "$bin" hooks uninstall >/dev/null || fail "hooks uninstall"
 out=$("${hooks_env[@]}" "$bin" hooks status) || fail "hooks status"
 [ "$(grep -c ': none$' <<<"$out")" -eq 2 ] || fail "hooks left after uninstall: $out"
+# A reader that is gone ends the output quietly, as for any Unix tool.
+python3 - "$bin" <<'EOP' || fail "a closed pipe is not a quiet end"
+import os, signal, subprocess, sys
+r, w = os.pipe()
+os.close(r)
+p = subprocess.run([sys.argv[1], "hooks", "status"], stdout=w, stderr=subprocess.PIPE)
+assert p.returncode == -signal.SIGPIPE and not p.stderr, (p.returncode, p.stderr)
+EOP
 ok "hooks install in place, write nothing when unchanged and uninstall cleanly"
+
+# 0b. A SIGTERM at the question ends harness with the agent's exit code and
+# leaves the note as it was; a stand-in agent calls the hooks.
+mkdir -p "$sandbox/fake"
+cat >"$sandbox/fake/claude" <<EOF
+#!/bin/sh
+id=0b0b0b0b-1111-2222-3333-444444444444
+t=$sandbox/fake/\$id.jsonl
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"hi"}}' >"\$t"
+printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup","cwd":"%s","transcript_path":"%s"}' "\$id" "\$PWD" "\$t" | "$bin" hook claude
+printf '{"session_id":"%s","hook_event_name":"Stop","cwd":"%s","transcript_path":"%s"}' "\$id" "\$PWD" "\$t" | "$bin" hook claude
+exit 7
+EOF
+chmod +x "$sandbox/fake/claude"
+cat >"$sandbox/term.exp" <<'EOF'
+set timeout 30
+spawn {*}$argv
+expect "Result "
+exec kill -TERM [exp_pid]
+expect eof
+lassign [wait] pid spawnid os_error value
+exit $value
+EOF
+code=0
+(cd "$work" && HARNESS_STATE="$sandbox/state-0b" PATH="$sandbox/fake:$PATH" TERM=dumb expect "$sandbox/term.exp" "$bin" with claude >/dev/null) || code=$?
+[ "$code" -eq 7 ] || fail "SIGTERM at the question: exit $code, not the agent's 7"
+grep -q '"marked_at": null' "$stream"/claude-0b0b0b0b-*.md || fail "SIGTERM at the question changed the note"
+rm -f "$stream"/claude-0b0b0b0b-*.md
+ok "a SIGTERM at the question keeps the agent's exit code and the note"
 
 # 1. Without a token the hooks do nothing.
 claude -p --setting-sources local --settings "$sandbox/claude.json" --model claude-haiku-5-5 \
