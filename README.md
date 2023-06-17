@@ -61,6 +61,16 @@ harness with claude   # or: harness with codex [args]
   Logbook; English by default.
 - `harness mark <result> [session]` and `harness wip` work without the
   launcher; `harness hooks uninstall` removes the hooks.
+- `harness init` and `harness hooks install` put one handler into
+  `SessionStart`, `Stop` and `SubagentStart` of each agent. Run again, they
+  update it where it stands, so Codex keeps the trust you gave it: Codex
+  keys the trust of a hook by its place and its definition. A file that
+  already says the same is not written. Before a write the old file is
+  copied to `~/.local/state/harness/backups/<file>.<time>`, a copy per
+  write; a settings file that is a symlink, as a dotfiles manager makes,
+  stays one, and every file keeps its mode. The output says what each step
+  did, and its Next lists only what is left: a key to store, hooks that are
+  missing or out of date, and `/hooks` in Codex when its hooks changed.
 
 The settings live in `~/.config/harness/config.toml`; `track_all = true`
 turns harness on for sessions started without `harness with`. `HARNESS=off`
@@ -107,7 +117,9 @@ is made changes.
 | `error`, `transient`, `failed` | Why the last request failed, whether another attempt may fix it (only those are retried by themselves; `harness summarize <id>` retries any), and that request's own `input`, `usage`, times and `prompt`; the fields above stay those of the summary the note shows |
 | `sections` | The `sha256` of the sections harness wrote: sections that differ were edited by hand and are kept |
 | `fingerprint` | The `sha256` of the request: the dialogue sent, the verdict, the prompt, the headings, the provider, the model and the effort; an equal one means the summary is up to date |
-| `transcript_bytes` | The size of the transcript when it was summarized | The mapping of each provider's counters and
+| `transcript_bytes` | The size of the transcript when it was summarized |
+
+The mapping of each provider's counters and
 headers, and the date it was checked, is in
 [docs/specs/20261129-provider-usage.md](docs/specs/20261129-provider-usage.md).
 

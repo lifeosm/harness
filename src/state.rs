@@ -146,7 +146,7 @@ pub fn global_lock() -> Result<Lock> {
     lock("state", Duration::from_secs(5))
 }
 
-/// Appends a line to `hooks.log` in the state directory.
+/// Appends a stamped line to `harness.log` in the state directory.
 pub fn log(line: &str) {
     let dir = paths::state_dir();
     let _ = std::fs::create_dir_all(&dir);
