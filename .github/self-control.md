@@ -14,8 +14,15 @@ is proven or moved into an issue.
   terminal that does not stop it; a missing key and a broken prompt; `/rename`
   in Claude Code and in Codex; `NO_COLOR`, `TERM=dumb`, a narrow terminal and
   `motion = false`; a Russian template. Also: `codex resume` from another
-  directory (the TUI asks which to use) and SIGTERM during the card (it leaves
-  the terminal raw, a known limit). What fails becomes an issue.
+  directory (the TUI asks which to use). What fails becomes an issue.
+
+- [ ] **Before the tag of v0.2.1**: on the build of the final candidate, in a
+  real terminal: `harness init` on the real config reads as ask, result and
+  next blocks on a light and a dark theme; `harness hooks install` then
+  `/hooks` in Codex asks nothing (the hooks did not move); `kill -TERM` of
+  harness during the card and during the watch leaves the terminal usable in
+  Terminal.app, iTerm2 and tmux. What fails blocks the tag or becomes an
+  issue.
 
 - [ ] **On 2026-11-30 after 06:00 UTC**: the first scheduled run of
   `doctor.yml` is green (`gh run list -w doctor.yml -L 1`); until then it has

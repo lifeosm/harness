@@ -6,7 +6,7 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 
 ## Ground rules
 
-- Do not describe planned features as shipped. v0.2.0 marks and notes
+- Do not describe planned features as shipped. v0.2.1 marks and notes
   sessions only. Causes, the weekly review and
   the success rate are plans, and samples of them say so.
 - State facts about Claude Code and Codex only after checking their
