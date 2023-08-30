@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T12:58:57Z
-updatedAt: 2026-11-29T14:48:03Z
+updatedAt: 2026-11-29T15:02:46Z
 lastEditedAt: 2026-11-29T14:48:03Z
-closedAt: null
+closedAt: 2026-11-29T15:02:46Z
 ---
 
 # init: never overwrite an earlier backup
@@ -49,3 +49,7 @@ Every write leaves its own copy, and no copy is ever replaced by a later one.
 ## Out of scope
 
 How many copies are kept, listing them and bringing one back ([[HRNS-6]]).
+
+<!-- 2026-11-29T15:30Z https://github.com/lifeosm/harness/issues/20#issuecomment-7257774351
+Shipped in v0.2.1: https://github.com/lifeosm/harness/releases/tag/v0.2.1
+-->

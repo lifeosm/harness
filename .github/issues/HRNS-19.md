@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T12:28:18Z
-updatedAt: 2026-11-29T14:48:00Z
+updatedAt: 2026-11-29T15:02:43Z
 lastEditedAt: 2026-11-29T14:48:00Z
-closedAt: null
+closedAt: 2026-11-29T15:02:43Z
 ---
 
 # cli: give the output of init and hooks a hierarchy
@@ -62,3 +62,7 @@ closedAt: null
 ## Out of scope
 
 `--json` output; a TUI or picker for the proposal; changing what `init` writes; the verdict card and the summary watch; reading Codex's trust state.
+
+<!-- 2026-11-29T15:30Z https://github.com/lifeosm/harness/issues/19#issuecomment-7257773854
+Shipped in v0.2.1: https://github.com/lifeosm/harness/releases/tag/v0.2.1
+-->
