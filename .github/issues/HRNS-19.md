@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T12:28:18Z
-updatedAt: 2026-11-29T12:28:19Z
-lastEditedAt: null
+updatedAt: 2026-11-29T14:48:00Z
+lastEditedAt: 2026-11-29T14:48:00Z
 closedAt: null
 ---
 
@@ -52,12 +52,12 @@ closedAt: null
 
 ## Acceptance criteria
 
-- [ ] Every row is `mark  noun  state  detail`, the state from a closed set (`created`, `changed`, `updated`, `removed`, `unchanged`, `skipped`, `failed`) reported by the code that did the work (`edit_json` returns whether it wrote); only changed rows get `✔` and normal weight, the rest are dim.
-- [ ] At most three blocks, ask, result, next, apart by one blank line; the question names its object, its consequence and its backup, and keeps the safe default; a list shows a few samples and a count; counts are pluralised by one helper.
-- [ ] Next lists only steps harness has checked are open: the key by `keys::source`, the hooks by the check of `hooks status`. Codex trust is not read from Codex's config (its format is internal): a line says to open `/hooks` if Codex asks. Decided 2–1; Fable 5.2 would read the trust hashes.
-- [ ] `NO_COLOR` and `TERM=dumb` carry the same hierarchy by words, badges in brackets and blank lines; paths are never cut.
-- [ ] `add_hooks` replaces the harness group in place instead of removing and appending it: Codex keys trust by the position `path:event:group:handler`, so moving the group untrusts it and any group after it.
-- [ ] Tests render the rows of `init` and `hooks install` for a first install, a run with nothing to do and a run that changes the config.
+- [x] Every row is `mark  noun  state  detail`, the state from a closed set (`created`, `changed`, `updated`, `removed`, `unchanged`, `skipped`, `failed`) reported by the code that did the work (`edit_json` returns whether it wrote); only changed rows get `✔` and normal weight, the rest are dim.
+- [x] At most three blocks, ask, result, next, apart by one blank line, under a header line; the question names its object, its consequence and its backup, shows the problems the new config would have, and keeps the safe default; a list shows a few samples and a count; counts are pluralised by one helper. (Amended on 2026-11-29 to what shipped.)
+- [x] Next lists only steps harness has checked are open: the key by `keys::source`, the hooks by their whole definition, the check `hooks status` uses too, so a stale command is out of date. Codex trust is not read from Codex's config (its format is internal): a line says to open `/hooks` if Codex asks. Decided 2–1; Fable 5.2 would read the trust hashes.
+- [x] `NO_COLOR`, `TERM=dumb` and a stdout that is not a terminal carry the same hierarchy by words, badges in brackets and blank lines; paths are never cut. (Amended on 2026-11-29: pipes added.)
+- [x] `add_hooks` updates every harness handler where it stands instead of removing and appending its group, setting only its type and command: Codex keys trust by the position `path:event:group:handler` and a hash of the definition, so moving a hook untrusts it and any hook after it. An event without a harness handler that runs every time gets a group of its own at the end; an event that is not a list fails without a write. (Amended on 2026-11-29 to what shipped, D1 and D2 of [the v0.2.1 report](../reports/20261129T140538Z.md).)
+- [x] Tests render the rows of `init` and `hooks install` for a first install, a run with nothing to do and a run that changes the config, and also a declined proposal, a failed step and `hooks uninstall`, each in colour, `NO_COLOR` and `TERM=dumb`.
 
 ## Out of scope
 

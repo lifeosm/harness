@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-28T18:45:25Z
-updatedAt: 2026-11-28T18:45:25Z
-lastEditedAt: null
+updatedAt: 2026-11-29T14:48:06Z
+lastEditedAt: 2026-11-29T14:48:05Z
 closedAt: null
 ---
 
@@ -25,7 +25,7 @@ closedAt: null
 
 ## Motivation
 
-Before every write to `~/.claude/settings.json` or `~/.codex/hooks.json`, `harness init` and `harness hooks install|uninstall` copy the old file to `~/.local/state/harness/backups/<file>.<timestamp>`. Nothing ever removes them: each change of the hooks, an upgrade that moves the binary or a reinstall, adds two files forever. Nor can the user see what a copy holds or bring one back without reading JSON by hand. A backup is worth keeping only while it can still be the way back.
+Before every write to `~/.claude/settings.json` or `~/.codex/hooks.json`, `harness init` and `harness hooks install|uninstall` copy the old file to `~/.local/state/harness/backups/<file>.<timestamp>`. Nothing ever removes them: each change of the hooks or an upgrade that moves the binary adds two files forever (since v0.2.1 a reinstall that changes nothing adds none). Nor can the user see what a copy holds or bring one back without reading JSON by hand. A backup is worth keeping only while it can still be the way back.
 
 ## PoC
 

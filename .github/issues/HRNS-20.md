@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T12:58:57Z
-updatedAt: 2026-11-29T12:58:58Z
-lastEditedAt: null
+updatedAt: 2026-11-29T14:48:03Z
+lastEditedAt: 2026-11-29T14:48:03Z
 closedAt: null
 ---
 
@@ -41,10 +41,10 @@ Every write leaves its own copy, and no copy is ever replaced by a later one.
 
 ## Acceptance criteria
 
-- [ ] Two writes of the same file within one second leave two distinct copies; tests cover the settings files and the config.
-- [ ] A copy is created only where no file exists, so an earlier copy is never overwritten.
-- [ ] A copy holds the exact bytes of the file it was taken from, and its name says which file that is.
-- [ ] A copy that cannot be written leaves the file it was to protect unchanged, and harness says why.
+- [x] Two writes of the same file within one second leave two distinct copies; tests cover the settings files and the config.
+- [x] A copy is created only where no file exists, so an earlier copy is never overwritten.
+- [x] A copy holds the exact bytes of the file it was taken from, and its name says which file that is; it is no more readable than that file. (Amended on 2026-11-29: the mode added in the review.)
+- [x] A copy that cannot be written leaves the file it was to protect unchanged, and harness says why.
 
 ## Out of scope
 
