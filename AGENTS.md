@@ -62,7 +62,10 @@ secrets of the lifeosm organization.
   --offline` follows in `Cargo.lock`), adds `docs/changelog/vX.Y.Z.md` and
   brings the site, README and this file in line with the release.
 - Before the tag: `cargo test`, clippy, `tests/e2e.sh` with a key, and the
-  manual scenarios of the release issue in a real terminal.
+  manual scenarios of the release issue in a real terminal; then push `main`
+  and watch `ci.yml` on the final commit to green with
+  `gh run watch <id> --exit-status` (dispatch it when the path filters skip
+  the commit).
 - A published release is frozen; a missed fix ships in the next patch.
 - After the release, announce it: a row in "Latest contributions" of the
   [kamilsk/kamilsk](https://github.com/kamilsk/kamilsk) profile README
