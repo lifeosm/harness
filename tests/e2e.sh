@@ -129,6 +129,14 @@ grep -q '"marked_at": null' "$stream"/claude-0b0b0b0b-*.md || fail "SIGTERM at t
 rm -f "$stream"/claude-0b0b0b0b-*.md
 ok "a SIGTERM at the question keeps the agent's exit code and the note"
 
+# 0c. A launch whose agent has no harness hooks says why it recorded nothing,
+# and keeps the agent's exit code.
+err=$(HARNESS_STATE="$sandbox/state-0c" HARNESS_CLAUDE_SETTINGS="$sandbox/no-hooks.json" "$bin" with claude -p \
+  --setting-sources local --model claude-haiku-5-5 "Reply OK" </dev/null 2>&1 >/dev/null) || fail "a launch without hooks failed"
+grep -q 'no session linked to this launch of Claude Code: the hooks of Claude Code are not installed' <<<"$err" ||
+  fail "no line for a launch without hooks: $err"
+ok "a launch without hooks says why it recorded no session"
+
 # 1. Without a token the hooks do nothing.
 claude -p --setting-sources local --settings "$sandbox/claude.json" --model claude-haiku-5-5 \
   "Reply OK" </dev/null >/dev/null

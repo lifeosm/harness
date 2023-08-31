@@ -61,6 +61,10 @@ pub struct Session {
     /// Threads seen before the note was written.
     #[serde(default)]
     pub threads: Vec<Value>,
+    /// The process that runs the session, as its first hook saw it: a
+    /// second `startup` from the same process is `/new` in Codex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
 }
 
 pub fn launch_path(token: &str) -> PathBuf {

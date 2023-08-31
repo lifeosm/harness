@@ -6,6 +6,7 @@ mod config;
 mod context;
 mod hook;
 mod init;
+mod invocation;
 mod keys;
 mod launcher;
 mod note;
@@ -58,7 +59,10 @@ enum Cmd {
     /// Run an agent as a tracked session and ask for the result after it exits.
     ///
     /// The options of harness go before the agent; everything after it goes
-    /// to the agent as is.
+    /// to the agent as is. An interactive Codex session runs with
+    /// `--no-daemon`, outside Codex's shared background server, so that its
+    /// hooks see the launch; `[codex] shared_server = true` keeps the server,
+    /// and the session is not recorded.
     #[command(trailing_var_arg = true)]
     With {
         /// Return when the agent exits; the summary is written in the background.

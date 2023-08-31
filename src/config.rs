@@ -18,6 +18,7 @@ pub struct Config {
     pub track_all: bool,
     pub summary: Summary,
     pub ui: Ui,
+    pub codex: Codex,
     /// Project names by a path pattern, `[[projects]]`.
     pub projects: Vec<Rule>,
     /// Directory → project name, for one directory and what is inside it.
@@ -65,6 +66,7 @@ impl Default for Config {
             track_all: false,
             summary: Summary::default(),
             ui: Ui::default(),
+            codex: Codex::default(),
             projects: Vec::new(),
             aliases: BTreeMap::new(),
         }
@@ -96,6 +98,17 @@ impl Default for Ui {
     fn default() -> Self {
         Ui { motion: true }
     }
+}
+
+/// `[codex]`: how `harness with codex` runs Codex.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Codex {
+    /// true: an interactive session runs in Codex's shared background server
+    /// (`/rc`, `codex queue`, leaving a task running on exit), whose hooks
+    /// cannot see the launch: the session is not recorded. false: harness
+    /// adds `--no-daemon`, and the session runs in the TUI's own process.
+    pub shared_server: bool,
 }
 
 impl Ui {
@@ -516,6 +529,14 @@ pub fn template(rules: &[Rule], aliases: &BTreeMap<String, String>, commented: &
          # HARNESS_MOTION=0 does the same.\n\
          motion = true\n\
          \n\
+         [codex]\n\
+         # false: `harness with codex` runs an interactive session with\n\
+         # `--no-daemon`, in its own process, where the hooks see the launch.\n\
+         # true: in Codex's shared background server, keeping `/rc`, `codex queue`\n\
+         # and a task left running on exit; such a session is not recorded.\n\
+         # Codex keeps some launches off the server anyway: --oss, --profile, -c.\n\
+         shared_server = false\n\
+         \n\
          # Project names. A rule names every directory its pattern matches, and\n\
          # what is inside it; each {{.Name}} is one path component. An alias names\n\
          # one directory. The deepest match wins; at the same depth an alias wins\n\
@@ -589,6 +610,11 @@ mod tests {
         let set: Config = toml::from_str("[summary]\nmodel = \"claude-haiku-5-5\"\nlimit_bytes = 50000\n").unwrap();
         assert_eq!(set.summary.limit_bytes(30_000), 50_000, "the config wins, as is");
         assert!(cfg.ui.motion);
+        assert!(!cfg.codex.shared_server);
+        let kept: Config = toml::from_str("[codex]\nshared_server = true\n").unwrap();
+        assert!(kept.codex.shared_server);
+        let old: Config = toml::from_str("track_all = false\n").unwrap();
+        assert!(!old.codex.shared_server, "a config of 0.2.1 reads as before");
     }
 
     fn rule(path: &str, alias: &str) -> Rule {

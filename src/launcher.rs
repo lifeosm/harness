@@ -18,6 +18,8 @@ macro_rules! say {
 use crate::card;
 use crate::config::Config;
 use crate::hook::MARKERS;
+use crate::init;
+use crate::invocation;
 use crate::progress;
 use crate::signals;
 use crate::state::{self, Launch};
@@ -27,18 +29,22 @@ use crate::ui;
 use crate::watch;
 
 pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
-    let mut cmd = Command::new(agent);
-    cmd.args(args);
-
-    // Inside a tracked session: hand over to the agent, the hooks link it.
+    // Inside a tracked session: hand over to the agent, the hooks link it
+    // to the outer session, from the markers its shell gives; in the shared
+    // server they would not see them either.
     if let Ok(tok) = std::env::var("HARNESS_TOKEN")
         && state::load_launch(&tok).is_some_and(|l| l.ended_at.is_none())
     {
-        let err = cmd.exec();
+        let shared = Config::load().is_ok_and(|c| c.codex.shared_server);
+        let plan = invocation::plan(agent, args, shared, || invocation::probe(agent));
+        let err = Command::new(agent).args(&plan.args).exec();
         anyhow::bail!("run {agent}: {err}");
     }
 
     let cfg = Config::load()?;
+    let plan = invocation::plan(agent, args, cfg.codex.shared_server, || invocation::probe(agent));
+    let mut cmd = Command::new(agent);
+    cmd.args(&plan.args);
     state::prune_launches();
     let token = uuid::Uuid::new_v4().to_string();
     let cwd = std::env::current_dir()?;
@@ -92,7 +98,15 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
         // The summaries of the verdicts saved, which this run did not start.
         let _ = summary::spawn_background(&[]);
     });
-    if let Err(e) = contained(|| after(&cfg, &token, launch, &cwd, ran, &termios, no_wait)) {
+    let expect = Expect {
+        agent,
+        kept: plan.kept,
+        informational: plan.informational,
+        trust_bypassed: invocation::before_dashes(&plan.args)
+            .iter()
+            .any(|a| a == "--dangerously-bypass-hook-trust"),
+    };
+    if let Err(e) = contained(|| after(&cfg, &token, launch, &cwd, ran, &termios, no_wait, &expect)) {
         termios.restore();
         state::log(&format!("after {agent}: {e:#}"));
         say!("harness: {e:#}");
@@ -124,7 +138,82 @@ fn contained<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     }
 }
 
+/// What the arguments told about the sessions a launch should link.
+struct Expect<'a> {
+    agent: &'a str,
+    kept: Option<invocation::Kept>,
+    informational: bool,
+    trust_bypassed: bool,
+}
+
+/// Why a launch linked no session, as far as local files tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoSession {
+    Off,
+    Kept(invocation::Kept),
+    Hooks(init::Check),
+    Trust(init::Trust),
+}
+
+/// The cause, in the order of #21: turned off, the shared server, the hooks,
+/// Codex's trust; then what harness could not tell, a server it may have
+/// run in. `None` when nothing explains it: an agent that exited before a
+/// session started (Codex starts one with the first turn).
+fn no_session(
+    expect: &Expect,
+    off: bool,
+    hooks: impl FnOnce() -> init::Check,
+    trust: impl FnOnce() -> init::Trust,
+) -> Option<NoSession> {
+    if expect.informational {
+        return None;
+    }
+    if off {
+        return Some(NoSession::Off);
+    }
+    if let Some(k @ (invocation::Kept::Key | invocation::Kept::Remote)) = expect.kept {
+        return Some(NoSession::Kept(k));
+    }
+    match hooks() {
+        init::Check::Installed => {}
+        c => return Some(NoSession::Hooks(c)),
+    }
+    if expect.agent == "codex" {
+        match trust() {
+            init::Trust::Disabled => return Some(NoSession::Trust(init::Trust::Disabled)),
+            init::Trust::Untrusted if !expect.trust_bypassed => return Some(NoSession::Trust(init::Trust::Untrusted)),
+            _ => {}
+        }
+    }
+    expect.kept.map(NoSession::Kept)
+}
+
+fn no_session_line(agent: &str, why: NoSession) -> String {
+    let name = init::agent_name(agent);
+    let off = std::env::var("HARNESS").unwrap_or_default();
+    let cause = match why {
+        NoSession::Off => format!("harness is turned off by HARNESS={off}"),
+        NoSession::Kept(invocation::Kept::Key) => {
+            "Codex may have run it in its shared server, as `[codex] shared_server = true` allows; set it to false to record sessions".into()
+        }
+        NoSession::Kept(invocation::Kept::Remote) => {
+            "with `--remote`, a session Codex started ran on that server, whose hooks do not see the launch".into()
+        }
+        NoSession::Hooks(init::Check::Stale) => {
+            format!("the hooks of {name} are out of date; run `harness hooks install`")
+        }
+        NoSession::Hooks(_) => format!("the hooks of {name} are not installed; run `harness hooks install`"),
+        NoSession::Trust(init::Trust::Disabled) => "a harness hook is turned off in Codex; turn it on in `/hooks`".into(),
+        NoSession::Trust(_) => "Codex has not trusted the harness hooks; review them in `/hooks`".into(),
+        NoSession::Kept(invocation::Kept::Unknown(why)) => {
+            format!("{why}, so harness added no `--no-daemon`; Codex may have run it in its shared server")
+        }
+    };
+    format!("harness: no session linked to this launch of {name}: {cause}")
+}
+
 /// Asks for the verdicts of the launch's sessions and watches their summaries.
+#[allow(clippy::too_many_arguments)]
 fn after(
     cfg: &Config,
     token: &str,
@@ -133,6 +222,7 @@ fn after(
     ran: std::time::Duration,
     termios: &Termios,
     no_wait: bool,
+    expect: &Expect,
 ) -> Result<()> {
     // The regression of the terminal checks this path in a debug build.
     #[cfg(debug_assertions)]
@@ -147,6 +237,20 @@ fn after(
         state::save(&state::launch_path(token), &l)?;
         l.roots
     };
+    // Unlocked: a launch that linked nothing says why, if local files tell;
+    // the summaries left pending are still handled below.
+    if roots.is_empty()
+        && !signals::asked_to_stop()
+        && let Some(why) = no_session(
+            expect,
+            crate::hook::disabled(),
+            || init::hooks_of(expect.agent),
+            || init::codex_trust(&crate::paths::codex_hooks()),
+        )
+        && !signals::asked_to_stop()
+    {
+        say!("{}", no_session_line(expect.agent, why));
+    }
 
     let ask = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let mut marked = Vec::new();
@@ -419,6 +523,101 @@ mod tests {
         assert_eq!(e.to_string(), "harness panicked: 2 sessions");
         assert_eq!(contained(|| Ok(7)).unwrap(), 7);
         assert!(contained::<()>(|| anyhow::bail!("plain")).is_err());
+    }
+
+    #[test]
+    fn a_launch_without_a_session_says_why_in_order() {
+        use init::Check::*;
+        use init::Trust::*;
+        use invocation::Kept;
+        let e = |agent, kept, informational| Expect {
+            agent,
+            kept,
+            informational,
+            trust_bypassed: false,
+        };
+        let never = || -> init::Check { panic!("not asked") };
+        let codex = e("codex", None, false);
+        assert_eq!(no_session(&codex, true, never, || Untrusted), Some(NoSession::Off));
+        let keyed = e("codex", Some(Kept::Key), false);
+        assert_eq!(
+            no_session(&keyed, false, never, || Untrusted),
+            Some(NoSession::Kept(Kept::Key))
+        );
+        assert_eq!(
+            no_session(&codex, false, || Missing, || Untrusted),
+            Some(NoSession::Hooks(Missing))
+        );
+        assert_eq!(
+            no_session(&codex, false, || Stale, || Untrusted),
+            Some(NoSession::Hooks(Stale))
+        );
+        assert_eq!(
+            no_session(&codex, false, || Installed, || Untrusted),
+            Some(NoSession::Trust(Untrusted))
+        );
+        assert_eq!(
+            no_session(&codex, false, || Installed, || Disabled),
+            Some(NoSession::Trust(Disabled))
+        );
+        assert_eq!(
+            no_session(&codex, false, || Installed, || Fine),
+            None,
+            "no turn, no session"
+        );
+        let bypass = Expect {
+            trust_bypassed: true,
+            ..e("codex", None, false)
+        };
+        assert_eq!(no_session(&bypass, false, || Installed, || Untrusted), None);
+        assert_eq!(
+            no_session(&bypass, false, || Installed, || Disabled),
+            Some(NoSession::Trust(Disabled)),
+            "the bypass does not turn a hook on"
+        );
+        let why = "harness could not read the arguments";
+        let unknown = e("codex", Some(Kept::Unknown(why)), false);
+        assert_eq!(
+            no_session(&unknown, false, || Missing, || Fine),
+            Some(NoSession::Hooks(Missing)),
+            "a sure cause first"
+        );
+        assert_eq!(
+            no_session(&unknown, false, || Installed, || Fine),
+            Some(NoSession::Kept(Kept::Unknown(why)))
+        );
+        let claude = e("claude", None, false);
+        assert_eq!(
+            no_session(&claude, false, || Installed, || Untrusted),
+            None,
+            "trust is Codex's"
+        );
+        assert_eq!(
+            no_session(&claude, false, || Missing, || Untrusted),
+            Some(NoSession::Hooks(Missing))
+        );
+        let version = e("claude", None, true);
+        assert_eq!(
+            no_session(&version, true, || Missing, || Untrusted),
+            None,
+            "--version starts no session"
+        );
+
+        let l = no_session_line("claude", NoSession::Hooks(Missing));
+        assert_eq!(
+            l,
+            "harness: no session linked to this launch of Claude Code: the hooks of Claude Code are not installed; run `harness hooks install`"
+        );
+        assert!(no_session_line("codex", NoSession::Kept(Kept::Key)).contains("`[codex] shared_server = true`"));
+        assert!(no_session_line("codex", NoSession::Kept(Kept::Remote)).contains("`--remote`"));
+        assert!(no_session_line("codex", NoSession::Trust(Untrusted)).ends_with("review them in `/hooks`"));
+        assert!(no_session_line("codex", NoSession::Trust(Disabled)).ends_with("turn it on in `/hooks`"));
+        assert!(no_session_line("codex", NoSession::Hooks(Stale)).contains("out of date"));
+        assert!(
+            no_session_line("codex", NoSession::Kept(Kept::Unknown("harness could not read `codex --help`"))).ends_with(
+                "harness could not read `codex --help`, so harness added no `--no-daemon`; Codex may have run it in its shared server"
+            )
+        );
     }
 
     #[test]

@@ -927,7 +927,88 @@ pub fn check(agent: &str, path: &Path, bin: &str) -> Check {
     }
 }
 
-fn agent_name(agent: &str) -> &'static str {
+/// How Codex holds the harness hooks, as far as its config tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trust {
+    /// Every harness hook has a trusted hash and is not turned off; a hash
+    /// that no longer matches a changed hook is not seen here.
+    Fine,
+    /// A harness hook was never trusted.
+    Untrusted,
+    /// A harness hook is turned off in `/hooks`; Codex honors that even with
+    /// `--dangerously-bypass-hook-trust`.
+    Disabled,
+}
+
+/// Reads `[hooks.state."<file>:<event>:<group>:<handler>"]` in the
+/// `config.toml` beside `hooks` for every harness hook there. Codex computes
+/// the hash over its own normalization of the handler, which harness does
+/// not repeat. A file that does not read says nothing (`Fine`).
+pub fn codex_trust(hooks: &Path) -> Trust {
+    let Some(v) = std::fs::read_to_string(hooks)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return Trust::Fine;
+    };
+    let config = match std::fs::read_to_string(hooks.with_file_name("config.toml")) {
+        Ok(t) => match toml::from_str::<toml::Table>(&t) {
+            Ok(c) => c,
+            Err(_) => return Trust::Fine,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(_) => return Trust::Fine,
+    };
+    let state = config.get("hooks").and_then(|h| h.get("state"));
+    let mut sources = vec![hooks.display().to_string()];
+    if let Ok(real) = std::fs::canonicalize(hooks) {
+        sources.push(real.display().to_string());
+    }
+    let entry = |label: &str, gi: usize, hi: usize| {
+        sources
+            .iter()
+            .find_map(|src| state.and_then(|s| s.get(format!("{src}:{label}:{gi}:{hi}"))))
+    };
+    let mut trust = Trust::Fine;
+    for (event, label) in [
+        ("SessionStart", "session_start"),
+        ("Stop", "stop"),
+        ("SubagentStart", "subagent_start"),
+    ] {
+        for (gi, g) in v["hooks"][event].as_array().into_iter().flatten().enumerate() {
+            for (hi, h) in g["hooks"].as_array().into_iter().flatten().enumerate() {
+                if !is_ours(h) {
+                    continue;
+                }
+                let e = entry(label, gi, hi);
+                if e.and_then(|e| e.get("enabled")).and_then(|b| b.as_bool()) == Some(false) {
+                    return Trust::Disabled;
+                }
+                if e.and_then(|e| e.get("trusted_hash")).is_none() {
+                    trust = Trust::Untrusted;
+                }
+            }
+        }
+    }
+    trust
+}
+
+/// How the hooks of `agent` stand, as `harness hooks status` judges them.
+pub fn hooks_of(agent: &str) -> Check {
+    let path = if agent == "codex" {
+        paths::codex_hooks()
+    } else {
+        paths::claude_settings()
+    };
+    match hook_bin() {
+        Ok(bin) => check(agent, &path, &bin),
+        // No path to compare with: only whether any harness hook is there.
+        Err(_) if check(agent, &path, "harness") == Check::Missing => Check::Missing,
+        Err(_) => Check::Installed,
+    }
+}
+
+pub fn agent_name(agent: &str) -> &'static str {
     if agent == "codex" { "Codex" } else { "Claude Code" }
 }
 
@@ -1823,5 +1904,65 @@ path = "~/Development/contrib/golang/tools"
         let root = std::fs::read_to_string(lb.join("README.md")).unwrap();
         assert!(root.contains("- [[1. Stream/README|Stream]] ⋅ the stream of incoming information."));
         assert!(lb.join(template::HEAD).exists());
+    }
+
+    #[test]
+    fn codex_trust_is_read_from_the_state_beside_the_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = dir.path().join("hooks.json");
+        let mut h = Map::new();
+        add_hooks(&mut h, "/opt/homebrew/bin/harness hook codex").unwrap();
+        // Someone else's handler first in Stop: ours is the second group.
+        h["Stop"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"hooks": [{"type": "command", "command": "notify"}]}));
+        std::fs::write(&hooks, serde_json::to_string(&json!({"hooks": h})).unwrap()).unwrap();
+        assert_eq!(codex_trust(&dir.path().join("none.json")), Trust::Fine, "no hooks file");
+        assert_eq!(codex_trust(&hooks), Trust::Untrusted, "no config.toml: never trusted");
+        let src = hooks.display().to_string();
+        let entry =
+            |key: &str, extra: &str| format!("[hooks.state.\"{src}:{key}\"]\ntrusted_hash = \"sha256:x\"\n{extra}\n");
+        let config = dir.path().join("config.toml");
+        let all = [
+            entry("session_start:0:0", ""),
+            entry("stop:1:0", ""),
+            entry("subagent_start:0:0", ""),
+        ]
+        .concat();
+        std::fs::write(&config, &all).unwrap();
+        assert_eq!(codex_trust(&hooks), Trust::Fine, "{all}");
+        std::fs::write(
+            &config,
+            [
+                entry("session_start:0:0", ""),
+                entry("stop:0:0", ""),
+                entry("subagent_start:0:0", ""),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert_eq!(
+            codex_trust(&hooks),
+            Trust::Untrusted,
+            "the other handler of Stop is not ours"
+        );
+        std::fs::write(
+            &config,
+            [
+                entry("session_start:0:0", "enabled = false"),
+                entry("stop:1:0", ""),
+                entry("subagent_start:0:0", ""),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert_eq!(codex_trust(&hooks), Trust::Disabled, "turned off in /hooks");
+        std::fs::write(&config, "not = [toml").unwrap();
+        assert_eq!(
+            codex_trust(&hooks),
+            Trust::Fine,
+            "a config that does not read says nothing"
+        );
     }
 }

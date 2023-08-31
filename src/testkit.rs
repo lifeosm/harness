@@ -57,6 +57,7 @@ pub fn note(cfg: &Config, dir: &Path, id: &str, lines: &[&str]) -> String {
         transcript: Some(t.display().to_string()),
         rules: Value::Null,
         threads: vec![],
+        pid: None,
     };
     store::create(cfg, &s).unwrap();
     key
