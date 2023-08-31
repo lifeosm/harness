@@ -56,6 +56,9 @@ enum Cmd {
         no_hooks: bool,
     },
     /// Run an agent as a tracked session and ask for the result after it exits.
+    ///
+    /// The options of harness go before the agent; everything after it goes
+    /// to the agent as is.
     #[command(trailing_var_arg = true)]
     With {
         /// Return when the agent exits; the summary is written in the background.
@@ -126,8 +129,31 @@ enum Cmd {
     },
 }
 
+/// `harness with [options] <agent> [args]`: the options of harness are read
+/// before the agent only. A `--` after the agent makes clap take what
+/// follows as the agent's, `--help` and `--no-wait` included; a `--` of the
+/// user's own stays among them.
+fn agent_args_as_is(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    if argv.get(1).is_none_or(|a| a != "with") {
+        return argv;
+    }
+    let agent = argv
+        .iter()
+        .skip(2)
+        .position(|a| !a.to_string_lossy().starts_with('-'))
+        .map(|i| i + 2);
+    if let Some(i) = agent
+        && matches!(argv[i].to_str(), Some("claude" | "codex"))
+        && i + 1 < argv.len()
+        && !argv[2..i].iter().any(|a| a == "--")
+    {
+        argv.insert(i + 1, "--".into());
+    }
+    argv
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(agent_args_as_is(std::env::args_os().collect()));
     if let Cmd::Hook { agent } = &cli.command {
         return ExitCode::from(hook::run(agent) as u8);
     }
@@ -390,4 +416,53 @@ fn read_secret(provider: &str) -> Result<String> {
         std::io::stdin().read_to_string(&mut s)?;
     }
     Ok(s.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(argv: &str) -> std::result::Result<(bool, String, Vec<String>), clap::Error> {
+        let argv: Vec<std::ffi::OsString> = argv.split_whitespace().map(Into::into).collect();
+        match Cli::try_parse_from(agent_args_as_is(argv))?.command {
+            Cmd::With { no_wait, agent, args } => Ok((no_wait, agent, args)),
+            _ => panic!("not with"),
+        }
+    }
+
+    #[test]
+    fn the_options_of_harness_with_go_before_the_agent_only() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(with("harness with codex").unwrap(), (false, "codex".into(), vec![]));
+        assert_eq!(
+            with("harness with --no-wait claude -c").unwrap(),
+            (true, "claude".into(), s(&["-c"]))
+        );
+        assert_eq!(
+            with("harness with codex --help").unwrap(),
+            (false, "codex".into(), s(&["--help"])),
+            "the agent's help, not harness's"
+        );
+        assert_eq!(
+            with("harness with codex --no-wait resume").unwrap(),
+            (false, "codex".into(), s(&["--no-wait", "resume"]))
+        );
+        assert_eq!(
+            with("harness with codex -- exec").unwrap().2,
+            s(&["--", "exec"]),
+            "the user's -- reaches the agent"
+        );
+        assert_eq!(with("harness with claude -p -- -x").unwrap().2, s(&["-p", "--", "-x"]));
+        assert_eq!(
+            with("harness with -- codex --help").unwrap().2,
+            s(&["--help"]),
+            "a -- before the agent ends harness's options already"
+        );
+        assert_eq!(with("harness with --no-wait -- codex -- x").unwrap().2, s(&["--", "x"]));
+        let help = with("harness with --help").unwrap_err();
+        assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert!(help.to_string().contains("--no-wait"));
+        assert!(with("harness with gemini --help").is_err());
+        assert!(with("harness with").is_err());
+    }
 }
