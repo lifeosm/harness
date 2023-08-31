@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-28T17:23:06Z
-updatedAt: 2026-11-28T17:23:06Z
-lastEditedAt: null
+updatedAt: 2026-11-30T09:46:20Z
+lastEditedAt: 2026-11-30T09:46:20Z
 closedAt: null
 ---
 
@@ -46,4 +46,4 @@ $ echo 'eval "$(harness shell zsh)"' >> ~/.zshrc
 
 ## Out of scope
 
-Editing the user's dotfiles; turning on `track_all`.
+Editing the user's dotfiles; turning on `track_all`; shell completion ([[HRNS-27]]).

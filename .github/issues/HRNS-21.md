@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T15:27:29Z
-updatedAt: 2026-11-29T15:27:30Z
-lastEditedAt: null
+updatedAt: 2026-11-30T10:55:27Z
+lastEditedAt: 2026-11-30T10:55:27Z
 closedAt: null
 ---
 
@@ -25,7 +25,7 @@ closedAt: null
 
 ## Problem
 
-`harness with claude|codex` learns about a session only from the agent's hooks: the hook links the session to the launch and creates its note. When the hooks do not run, the agent works as usual and, after it exits, harness prints nothing: no card, no note, not a word on why. They do not run when `harness init` was never run or ran with `--no-hooks`, when `harness hooks uninstall` removed them, when the command in them points to a binary that is gone, when `HARNESS=off` is in the environment, and in Codex until its hooks are trusted in `/hooks`.
+`harness with claude|codex` learns about a session only from the agent's hooks: the hook links the session to the launch and creates its note. When the hooks do not run, the agent works as usual and, after it exits, harness prints nothing: no card, no note, not a word on why. They do not run when `harness init` was never run or ran with `--no-hooks`, when `harness hooks uninstall` removed them, when the command in them points to a binary that is gone, when `HARNESS=off` is in the environment, and in Codex until its hooks are trusted in `/hooks`. In Codex they also run but cannot link the session when Codex runs it in its shared background server, whose environment has no `HARNESS_TOKEN` ([[HRNS-24]]).
 
 What follows from the silence:
 
@@ -54,12 +54,12 @@ A launch that ends with no session linked, while the agent's hooks are not as `h
 
 ## Acceptance criteria
 
-- [ ] The first step settles, against the source of the Codex version tested, whether harness can tell that Codex has not trusted a hook; the answer and the version are written into this issue. If it cannot, the line for Codex names `/hooks`.
-- [ ] After a launch with no session linked, the line names the agent and the cause: hooks missing or out of date (`harness hooks install`), turned off by `HARNESS` (the variable), not trusted in Codex (`/hooks`), as far as the first step allows.
-- [ ] A launch that linked a session never prints the line, whatever the state of the hooks; a stale hook that still runs is for `harness hooks status`.
+- [ ] The first step settles, against the source of the Codex version tested, whether harness can tell that Codex has not trusted a hook; the answer and the version are written into this issue. If it cannot, the line for Codex names `/hooks`. Settled on 2026-11-30 against codex-cli 0.172.0 (`rust-v0.172.0`): Codex keeps `trusted_hash` and `enabled` per handler in `[hooks.state."<file>:<event>:<group>:<handler>"]` of `$CODEX_HOME/config.toml`, the hash over its own normalization of the handler. harness can tell a hook never trusted or turned off, and names `/hooks` then; it cannot tell a trusted hash that no longer matches a changed hook, which `harness hooks install` already names. Codex runs `SessionStart` with the first turn, so a Codex launch that ends before a turn links nothing and says nothing ([spec](../../docs/specs/20261130-codex-shared-server.md)).
+- [ ] After a launch with no session linked to it, the line says so ("no session linked to this launch") and names the agent and the cause, in this order: turned off by `HARNESS=off|0|false`; run by the shared Codex server (`[codex] shared_server = true` for the forms [[HRNS-24]] calls interactive, or `--remote`, which `codex exec` also honors); hooks of that agent missing or out of date (`harness hooks install`); not trusted in Codex (`/hooks`), as far as the first step allows.
+- [ ] A launch that linked a session never prints the line, whatever the state of the hooks; a stale hook that still runs is for `harness hooks status`. The check runs after the launch is unlocked and does not stop pending summaries from being handled.
 - [ ] A launch whose agent exits before any session starts (`harness with claude --version`) prints nothing when the hooks are installed.
 - [ ] The line is not printed after SIGTERM or SIGHUP asked harness to stop; the check reads local files only and does not delay the exit.
-- [ ] Tests cover the decision for missing, stale, turned off and installed hooks, with and without a session linked; `tests/e2e.sh` runs a launch on a config without hooks and sees the line.
+- [ ] Tests cover the decision for missing, stale, turned off and installed hooks and for the shared server, with and without a session linked, on stderr, and with a non-zero exit of the agent; `tests/e2e.sh` runs a launch on a config without hooks and sees the line.
 
 ## Out of scope
 
