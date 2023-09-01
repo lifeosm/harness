@@ -6,7 +6,7 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 
 ## Ground rules
 
-- Do not describe planned features as shipped. v0.2.1 marks and notes
+- Do not describe planned features as shipped. v0.2.2 marks and notes
   sessions only. Causes, the weekly review and
   the success rate are plans, and samples of them say so.
 - State facts about Claude Code and Codex only after checking their
@@ -84,7 +84,10 @@ git tag -s vX.Y.Z -F .agents/release/vX.Y.Z/annotation.txt && git tag -v vX.Y.Z 
 ```
 
 The note, `docs/changelog/vX.Y.Z.md`, has a `title: vX.Y.Z — Slogan.` in its
-frontmatter and says only what users get; it becomes the GitHub release.
+frontmatter and says only what users get; it becomes the GitHub release. Write it one
+line per paragraph and per bullet, with no hard wrap: GitHub keeps the line
+breaks of a release, and a note wrapped at 80 columns reads as a narrow
+column beside an empty half of the page (v0.2.1).
 
 ## Commits
 

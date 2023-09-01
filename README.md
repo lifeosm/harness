@@ -4,7 +4,7 @@ A thin harness for Claude Code and Codex that lets them improve on real
 practice: every session gets your verdict and a note, and next, a cause and
 the lessons turned into better rules, skills and prompts.
 
-**Status: v0.2.1.** The CLI marks sessions with a human verdict and keeps
+**Status: v0.2.2.** The CLI marks sessions with a human verdict and keeps
 each one as a note; causes, tuning and measuring come later. The plan and
 the reasoning behind it live on the site: <https://harness.octolab.org/>.
 
@@ -29,7 +29,7 @@ Transcripts are only read, never rewritten. Notes stay on your machine; only
 the dialogue of a session you marked goes to the OpenAI or Anthropic API for
 its summary.
 
-## v0.2.1
+## v0.2.2
 
 ```sh
 brew install octolab/tap/harness   # macOS; or: cargo install --path .
@@ -119,7 +119,7 @@ fields, is one `json` block at the end of the note, with the schema
 schema version, on purpose: harness has one reader so far, and the notes of
 v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 
-`harness: "0.2.1"` in the frontmatter is the version that created the note,
+`harness: "0.2.2"` in the frontmatter is the version that created the note,
 set once, for information: harness never reads it back, and `schema` alone
 tells the shape of the block. It is always quoted, so Obsidian and Dataview
 take it as text (and sort it as text: `"0.10.0"` before `"0.9.0"`). Which harness wrote the current summary is told by `summary` itself:

@@ -16,19 +16,30 @@ is proven or moved into an issue.
   `motion = false`; a Russian template. Also: `codex resume` from another
   directory (the TUI asks which to use). What fails becomes an issue.
 
-- [ ] **Before the tag of v0.2.1**: on the build of the final candidate, in a
-  real terminal: `harness init` on the real config reads as ask, result and
-  next blocks on a light and a dark theme; `harness hooks install` then
-  `/hooks` in Codex asks nothing (the hooks did not move); `kill -TERM` of
-  harness during the card and during the watch leaves the terminal usable in
-  Terminal.app, iTerm2 and tmux. What fails blocks the tag or becomes an
-  issue.
+- [ ] **In the first days of v0.2.2**, after the tag (the maintainer released
+  it without them), on the released build, in a real terminal. Left from v0.2.1: `harness init` on the real config reads as
+  ask, result and next blocks on a light and a dark theme; `harness hooks
+  install` then `/hooks` in Codex asks nothing (the hooks did not move);
+  `kill -TERM` of harness during the card and during the watch leaves the
+  terminal usable in Terminal.app, iTerm2 and tmux. New in v0.2.2
+  ([HRNS-24](issues/HRNS-24.md), [HRNS-22](issues/HRNS-22.md),
+  [HRNS-23](issues/HRNS-23.md)): with Codex's shared server running,
+  `harness with codex` and `harness with codex resume <id>` get a note on the
+  first turn and a card after exit; so does `harness with codex fork --last`;
+  `/new` gets a second note and card, also after `resume`; two launches in
+  one folder beside a plain `codex`, which stays unrecorded; `resume` of a
+  throwaway thread the server still has loaded shows it read-only with its
+  history intact, and resumes it writable once the server lets it go; `[codex]
+  shared_server = true` adds nothing and the line names the key; `--yolo` for
+  each agent; `o` opens the note in its app. What fails becomes an issue, and a
+  fix of shipped behaviour goes into the next patch.
 
-- [ ] **On 2026-11-30 after 06:00 UTC**: the first scheduled run of
-  `doctor.yml` is green (`gh run list -w doctor.yml -L 1`); until then it has
-  never run, and [HRNS-3](issues/HRNS-3.md) is closed on its design. If it
-  fails, the App or its secrets cannot write to the tap: fix it before the next
-  tag, or file an issue.
+- [ ] **On 2026-12-07 after 06:00 UTC**: a scheduled run of `doctor.yml` is
+  green (`gh run list -w doctor.yml -L 3`). None had fired by 10:27 UTC on
+  2026-11-30, the first Monday it was due; a dispatch the same day was green
+  (run 46395546626), so the App and its secrets can write to the tap, and
+  only the schedule is unproven. If none fires again, find out why GitHub
+  skips it, or file an issue.
 
 ## Decisions waiting
 

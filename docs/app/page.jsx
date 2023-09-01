@@ -68,7 +68,7 @@ export default function Home() {
       <main id="main">
         <section id="top" className="hero" aria-labelledby="hero-title" data-idle>
           <div className="hero-copy">
-            <p className="status-chip"><span className="blink" />v0.2.1 · MARK SESSIONS, KEEP NOTES</p>
+            <p className="status-chip"><span className="blink" />v0.2.2 · MARK SESSIONS, KEEP NOTES</p>
             <h1 id="hero-title" className="hero-title">
               <span className="glitch" data-text="Agents that learn">Agents that learn</span>
               <span className="hero-accent">from your real work.</span>
@@ -135,7 +135,7 @@ export default function Home() {
             </div>
             <div data-reveal style={{ '--d': '120ms' }}>
               <Terminal />
-              <p className="fine">The command line of v0.2.1 on made-up sessions.</p>
+              <p className="fine">The command line of v0.2.2 on made-up sessions.</p>
             </div>
           </div>
         </Section>
@@ -209,7 +209,7 @@ export default function Home() {
         <section className="final" aria-labelledby="final-title" data-idle>
           <div className="final-inner" data-reveal>
             <Title id="final-title">Built in the open.</Title>
-            <p>harness is built in public. v0.2.1 marks sessions and keeps notes; watch the repository for causes and reviews, or open an issue with the lesson your agents keep getting wrong.</p>
+            <p>harness is built in public. v0.2.2 marks sessions and keeps notes; watch the repository for causes and reviews, or open an issue with the lesson your agents keep getting wrong.</p>
             <div className="hero-cta">
               <a className="btn btn-primary" href={repoUrl}><Github /><span>Watch lifeosm/harness</span></a>
               <a className="btn btn-ghost" href={`${repoUrl}/issues/new`}><span>Share a lesson</span></a>

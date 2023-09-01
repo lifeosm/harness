@@ -1,6 +1,6 @@
 // The words of the page, kept apart from its effects. Everything here is
-// either true of Claude Code, Codex and harness v0.2.1 today, or marked as
-// planned: v0.2.1 marks sessions and keeps notes, nothing more.
+// either true of Claude Code, Codex and harness v0.2.2 today, or marked as
+// planned: v0.2.2 marks sessions and keeps notes, nothing more.
 
 export const signals = [
   'edit rejected',
@@ -113,7 +113,7 @@ export const engines = [
   },
 ]
 
-// A note of v0.2.1, on a made-up session.
+// A note of v0.2.2, on a made-up session.
 export const record = [
   ['session', 'harness with codex resume 019a7f3e-…-e1c4'],
   ['title', 'go.octolab.org hub'],
@@ -124,7 +124,7 @@ export const record = [
   ['summary', 'gpt-6-luna · store: false · 58k in, 1.9k out'],
 ]
 
-// The command line of v0.2.1, on made-up sessions: what the verdict card
+// The command line of v0.2.2, on made-up sessions: what the verdict card
 // and the summary leave in the scrollback.
 export const terminal = [
   { cmd: 'harness with codex' },
@@ -133,7 +133,8 @@ export const terminal = [
   { out: '┗ why: the tests were not run', tone: 'warn' },
   { out: 'harness with codex resume 019a7f3e-5c2d-7b41-9e0a-3d6f8b2ce1c4' },
   { out: '◢ harness · ✘ failure · go.octolab.org hub' },
-  { out: '┗ summary written in 1:12 · 58k in, 1.9k out', tone: 'ok' },
+  { out: '┃ summary written in 1:12 · 58k in, 1.9k out', tone: 'ok' },
+  { out: '┗ ~/Reflection/Logbook/1. Stream/codex-019a7f3e-5c2d-7b41-9e0a-3d6f8b2ce1c4.md' },
   { cmd: 'harness wip' },
   { out: '2026-11-28 17:10    claude-9b2d41f0  @Development://harness' },
   { out: '2026-11-27 21:42  · codex-01a2c8e7   @Mindset' },
