@@ -42,7 +42,40 @@ harness with claude   # or: harness with codex [args]
   sessions with the token get a note; the hooks do nothing for the others.
   After the agent exits, harness asks for the result in a card in the same
   terminal: `success`, `failure` (with an optional why) or `wip` (Enter),
-  then shows the summary being written.
+  then shows the summary being written. The options of harness go before
+  the agent; everything after it is the agent's, `--help` included.
+- `harness with codex` runs an interactive session (no subcommand, a
+  prompt, `resume`, `fork`) with `--no-daemon`: outside Codex's shared
+  background server, in the TUI's own process, where the hooks see the
+  launch. Codex 0.172 runs every interactive session it can in that server,
+  and the hooks of a session there never see the token: v0.2.1 lost those
+  sessions. For the sessions harness starts, this turns off what the server
+  gives: a task left running after you exit, `/rc`, `codex queue`, MCP
+  connections shared with other sessions, and probably the live view of the
+  thread from the Codex apps (not checked). Every other Codex session keeps
+  the server. `[codex] shared_server = true` keeps it for harness too, and
+  such a session is not recorded. harness reads the subcommands from
+  `codex --help` and adds nothing to another subcommand (`exec`, `queue`,
+  …), to `--remote`, to an invocation it cannot read, or to a Codex without
+  the flag; if Codex may then have run the session in its server, the line
+  below says so. `/new` in that TUI starts a new root, with its own note and
+  card, as `/clear` does in Claude Code.
+- A launch that linked no session says why, in one line, when local files
+  tell: `HARNESS=off`, the shared Codex server (the key or `--remote`),
+  hooks missing or out of date (`harness hooks install`), a Codex hook never
+  trusted or turned off (`/hooks`), or an invocation harness could not add
+  `--no-daemon` to. A Codex launch that ends before the first turn has no
+  session and says nothing.
+- `harness with --yolo claude|codex [args]` runs the agent without its
+  safety checks: Claude Code with `--dangerously-skip-permissions` (no
+  permission prompts), Codex with
+  `--dangerously-bypass-approvals-and-sandbox` (no approvals and no
+  sandbox: commands run with your rights). Use it only where something else
+  contains the agent. For Codex it applies to the TUI, `exec` and
+  `review`; when the arguments already choose the approvals (`-a`,
+  `--approve-for-me`), `--remote` is given, the command runs no session
+  (`codex queue`), or harness cannot tell the command, it leaves the flag
+  out and says so.
 - On the first finished turn the root session gets a note in
   `<Logbook>/1. Stream/<agent>-<session-id>.md`. Subagents and nested
   `claude -p` or `codex exec` runs go to its `threads`.
@@ -186,9 +219,16 @@ attempt and the reason of a retry, and the result with its time and tokens.
  ◢ harness · ✔ success · Sandbox and Solver move
  ┃ ✔ read 8.4 MB · ✔ 137 turns, 181 KB, not cut
  ┃ ⠹ gpt-6-luna · effort max · 0:42 (usually about 1:10)
- ┗ esc continue in the background
+ ┗ o open the note when written · esc continue in the background
 ```
 
+- A written or up-to-date summary ends its block with the path of its
+  note; a failed one ends with the command to retry. `o` opens the notes
+  with their default app (`open` on macOS) once their summaries are written,
+  after the terminal is restored; `[summary] open = true` does it every
+  time. Nothing opens after Esc, `--no-wait`, a signal or a failure; an
+  opener that fails within a second gets one line, and none holds the exit
+  longer.
 - The summary is written by a detached worker; the terminal only watches
   it. Esc or Ctrl-C lets it go on in the background, and closing the
   terminal does not stop it. The exit code is always the agent's.
@@ -331,8 +371,8 @@ harness with codex resume 01a21d7e-562f-7cb3-b217-5783ed110166
 
 It goes through harness, so the resumed session lands in the same note and
 is asked about again, with its current result as the default. It holds no
-mode flags: add `--dangerously-skip-permissions`, `--yolo` or any other
-flag of the agent yourself. `harness mark` and `harness summarize` also take
+mode flags: add `--yolo` before the agent (`harness with --yolo codex
+resume …`) or any flag of the agent after it yourself. `harness mark` and `harness summarize` also take
 the pasted command instead of an id.
 
 Both agents find the session by its id from any directory, but they
