@@ -22,6 +22,26 @@ pub struct Item {
     pub usually_ms: Option<u64>,
     /// Where the note is, as the human reads it: the summary lands there.
     pub note: String,
+    /// The note's absolute path, for the app that opens it.
+    pub file: std::path::PathBuf,
+}
+
+/// Whether the notes open once their summaries are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Open {
+    /// Not yet: `o` asks for it.
+    Offer,
+    /// Asked with `o`, or by `[summary] open = true`.
+    Asked,
+}
+
+/// What the watch saw, for the launcher.
+#[derive(Debug, PartialEq)]
+pub struct Watched {
+    pub end: End,
+    pub open: Open,
+    /// The items whose summary was written or found up to date.
+    pub landed: Vec<usize>,
 }
 
 /// How the watch ended.
@@ -49,7 +69,14 @@ fn alive(pid: u32) -> bool {
 
 /// Waits for the summaries of `items`, drawing their progress on stderr.
 /// `since_ms` is when the worker was started; older states are not its.
-pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline: Duration, motion: bool) -> End {
+pub fn watch(
+    items: &[Item],
+    mut worker: Option<Child>,
+    since_ms: u64,
+    deadline: Duration,
+    motion: bool,
+    mut open: Open,
+) -> Watched {
     let raw = RawGuard::enter(motion);
     let mut out = std::io::stderr();
     let start = Instant::now();
@@ -86,15 +113,20 @@ pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline:
             break e;
         }
         let spin = motion.then_some(frame);
-        let lines = render(items, &states, spin, motion, &Footer::Hint, progress::now_ms());
+        let hint = Footer::Hint(raw.is_some().then_some(open));
+        let lines = render(items, &states, spin, motion, &hint, progress::now_ms());
         if motion {
             redraw(&mut out, &mut drawn, &lines);
         } else {
             append(&mut out, &mut last_text, &lines);
         }
         frame += 1;
-        if raw.is_some() && pressed_detach(Duration::from_millis(100)) {
-            break End::Detached;
+        if raw.is_some() {
+            match pressed(Duration::from_millis(100)) {
+                Some(Press::Detach) => break End::Detached,
+                Some(Press::Open) => open = Open::Asked,
+                None => {}
+            }
         }
         if raw.is_none() {
             std::thread::sleep(Duration::from_millis(100));
@@ -120,19 +152,34 @@ pub fn watch(items: &[Item], mut worker: Option<Child>, since_ms: u64, deadline:
         }
     }
     drop(raw);
-    end
+    let landed = states
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.as_ref().is_some_and(landed))
+        .map(|(i, _)| i)
+        .collect();
+    Watched { end, open, landed }
 }
 
-/// Esc or Ctrl-C within `wait`.
-fn pressed_detach(wait: Duration) -> bool {
+/// A key the watch acts on.
+#[derive(Debug, PartialEq)]
+enum Press {
+    /// Esc or Ctrl-C: the summaries go on in the background.
+    Detach,
+    /// `o`: open the notes once written.
+    Open,
+}
+
+/// A key pressed within `wait`.
+fn pressed(wait: Duration) -> Option<Press> {
     let deadline = Instant::now() + wait;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match event::poll(left) {
             Ok(true) => {}
-            Ok(false) => return false,
+            Ok(false) => return None,
             Err(_) => {
                 std::thread::sleep(left);
-                return false;
+                return None;
             }
         }
         if let Ok(Event::Key(k)) = event::read()
@@ -140,16 +187,29 @@ fn pressed_detach(wait: Duration) -> bool {
         {
             let ctrl_c = k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL);
             if k.code == KeyCode::Esc || ctrl_c {
-                return true;
+                return Some(Press::Detach);
+            }
+            if matches!(k.code, KeyCode::Char('o' | 'O')) && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
+                return Some(Press::Open);
             }
         }
     }
-    false
+    None
+}
+
+/// Whether a summary was written, or found up to date: its note is worth
+/// naming and opening. Skipped, queued or another worker's is not.
+fn landed(p: &Progress) -> bool {
+    let m = p.message.as_deref().unwrap_or("done");
+    p.phase == Some(Phase::Done)
+        && !(m.starts_with("skipped") || m.starts_with("already running") || m.starts_with("queued"))
 }
 
 /// What closes the watch: the hint while waiting, a last word, or nothing.
 pub enum Footer {
-    Hint,
+    /// The keys, and whether the notes open when written; `None` when no
+    /// key can be read, so `o` is not offered.
+    Hint(Option<Open>),
     /// Lines under the last item, the last one closing the block.
     Note(Vec<String>),
     Nothing,
@@ -201,7 +261,12 @@ pub fn render(
                 }
                 let elapsed = now_ms.max(p.updated_ms).saturating_sub(p.started_ms);
                 match p.phase {
-                    Some(Phase::Done) => body.push(done_line(p)),
+                    Some(Phase::Done) => {
+                        body.push(done_line(p));
+                        if landed(p) {
+                            body.push(item.note.clone());
+                        }
+                    }
                     Some(Phase::Failed) => {
                         let why = p.message.as_deref().unwrap_or("failed");
                         let why = why.strip_prefix("failed: ").unwrap_or(why);
@@ -239,11 +304,20 @@ pub fn render(
         }
     }
     match footer {
-        Footer::Hint => lines.push(format!(
-            " {} {}",
-            ui::corner(),
-            ui::dim("esc continue in the background")
-        )),
+        Footer::Hint(open) => {
+            let notes = if items.len() > 1 { "notes" } else { "note" };
+            let keys = match open {
+                Some(Open::Offer) => format!("o open the {notes} when written · esc continue in the background"),
+                Some(Open::Asked) => format!("the {notes} open when written · esc continue in the background"),
+                None => "esc continue in the background".to_string(),
+            };
+            let keys = if items.len() > 1 {
+                keys
+            } else {
+                keys.replace("note open ", "note opens ")
+            };
+            lines.push(format!(" {} {}", ui::corner(), ui::dim(&keys)));
+        }
         Footer::Note(ts) => {
             for (i, t) in ts.iter().enumerate() {
                 let edge = if i + 1 == ts.len() { ui::corner() } else { ui::bar() };
@@ -303,10 +377,11 @@ fn is_command(line: &str) -> bool {
     line.contains("harness summarize") || line.ends_with(".md")
 }
 
-/// Prints only the lines that are new or changed, never moving the cursor.
+/// Prints only the lines that are new or changed, never moving the cursor:
+/// the hint once, and again when `o` changes it.
 fn append(out: &mut impl Write, seen: &mut Vec<String>, lines: &[String]) {
     for l in lines {
-        if l.contains("esc continue in the background") || seen.contains(l) {
+        if seen.contains(l) {
             continue;
         }
         let _ = write!(out, "{l}\r\n");
@@ -352,6 +427,7 @@ mod tests {
             result: "success".into(),
             usually_ms: Some(70_000),
             note: "~/Reflection/Logbook/1. Stream/claude-52a9bd98.md".into(),
+            file: "/Users/someone/Reflection/Logbook/1. Stream/claude-52a9bd98.md".into(),
         }
     }
 
@@ -410,17 +486,31 @@ mod tests {
             &[Some(state(Phase::Extracted))],
             None,
             false,
-            &Footer::Hint,
+            &Footer::Hint(Some(Open::Offer)),
             43_000,
         );
         assert_eq!(l[0], " * harness · success · Sandbox and Solver move");
         assert_eq!(l[1], " | + read 8.4 MB · + 137 turns, 181 KB, not cut");
-        assert_eq!(l.last().unwrap(), " \\ esc continue in the background");
+        assert_eq!(
+            l.last().unwrap(),
+            " \\ o open the note when written · esc continue in the background"
+        );
 
         let mut w = state(Phase::Waiting);
         w.attempt = 2;
         w.retry = Some("HTTP 503".into());
-        let l = render(&[item()], &[Some(w)], None, false, &Footer::Hint, 43_000);
+        let l = render(
+            &[item()],
+            &[Some(w)],
+            None,
+            false,
+            &Footer::Hint(Some(Open::Asked)),
+            43_000,
+        );
+        assert_eq!(
+            l.last().unwrap(),
+            " \\ the note opens when written · esc continue in the background"
+        );
         assert_eq!(l[2], " | - gpt-6-luna · effort max · attempt 2 after HTTP 503");
 
         let mut d = state(Phase::Done);
@@ -429,13 +519,102 @@ mod tests {
         d.input_tokens = Some(61_234);
         d.output_tokens = Some(2_104);
         let l = render(&[item()], &[Some(d)], None, false, &Footer::Nothing, 76_000);
-        assert_eq!(l.last().unwrap(), " \\ summary written in 1:15 · 61k in, 2.1k out");
+        assert_eq!(l[l.len() - 2], " | summary written in 1:15 · 61k in, 2.1k out");
+        assert_eq!(
+            l.last().unwrap(),
+            " \\ ~/Reflection/Logbook/1. Stream/claude-52a9bd98.md"
+        );
 
         let mut f = state(Phase::Failed);
         f.message = Some("failed: no openai key".into());
         let l = render(&[item()], &[Some(f)], None, false, &Footer::Nothing, 43_000);
         assert!(l.iter().any(|x| x.contains("x summary failed: no openai key")));
         assert_eq!(l.last().unwrap(), " \\   retry: harness summarize claude-52a9bd98");
+    }
+
+    #[test]
+    fn a_written_or_current_summary_ends_with_its_note_and_a_failure_with_its_retry() {
+        ui::plain_for_tests();
+        let mut up = state(Phase::Done);
+        up.message = Some("up to date".into());
+        let l = render(&[item()], &[Some(up.clone())], None, false, &Footer::Nothing, 43_000);
+        assert_eq!(
+            l[l.len() - 2..],
+            [
+                " | summary up to date",
+                " \\ ~/Reflection/Logbook/1. Stream/claude-52a9bd98.md"
+            ]
+        );
+        assert!(landed(&up));
+
+        let mut queued = state(Phase::Done);
+        queued.message = Some("queued behind another worker".into());
+        assert!(!landed(&queued));
+        let l = render(&[item()], &[Some(queued)], None, false, &Footer::Nothing, 43_000);
+        assert!(!l.iter().any(|x| x.ends_with(".md")), "nothing written, no note named");
+
+        let mut second = item();
+        second.key = "codex-01a2".into();
+        second.note = "~/Reflection/Logbook/1. Stream/codex-01a2.md".into();
+        let mut written = state(Phase::Done);
+        written.message = Some("done".into());
+        let mut failed = state(Phase::Failed);
+        failed.message = Some("failed: HTTP 500".into());
+        let l = render(
+            &[item(), second.clone()],
+            &[Some(written.clone()), Some(failed.clone())],
+            None,
+            false,
+            &Footer::Nothing,
+            43_000,
+        );
+        let first_end = l.iter().position(|x| x.ends_with("claude-52a9bd98.md")).unwrap();
+        assert_eq!(
+            l[first_end], " \\ ~/Reflection/Logbook/1. Stream/claude-52a9bd98.md",
+            "each block ends"
+        );
+        assert_eq!(
+            l.last().unwrap(),
+            " \\   retry: harness summarize codex-01a2",
+            "the retry stays last"
+        );
+        let l = render(
+            &[second.clone(), item()],
+            &[Some(written.clone()), Some(written)],
+            None,
+            false,
+            &Footer::Hint(Some(Open::Offer)),
+            43_000,
+        );
+        assert!(l.iter().any(|x| x == " | ~/Reflection/Logbook/1. Stream/codex-01a2.md"));
+        assert!(
+            l.iter()
+                .any(|x| x == " | ~/Reflection/Logbook/1. Stream/claude-52a9bd98.md")
+        );
+        assert_eq!(
+            l.last().unwrap(),
+            " \\ o open the notes when written · esc continue in the background"
+        );
+        assert!(
+            is_command(" | ~/Reflection/Logbook/1. Stream/codex-01a2.md"),
+            "never cut"
+        );
+    }
+
+    #[test]
+    fn without_motion_the_hint_is_printed_once_and_again_when_it_changes() {
+        ui::plain_for_tests();
+        let mut out = Vec::new();
+        let mut seen = Vec::new();
+        let frame = |open| render(&[item()], &[None], None, false, &Footer::Hint(open), 0);
+        append(&mut out, &mut seen, &frame(Some(Open::Offer)));
+        append(&mut out, &mut seen, &frame(Some(Open::Offer)));
+        append(&mut out, &mut seen, &frame(Some(Open::Asked)));
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("o open the note when written").count(), 1, "{text}");
+        assert_eq!(text.matches("the note opens when written").count(), 1, "{text}");
+        let l = frame(None);
+        assert_eq!(l.last().unwrap(), " \\ esc continue in the background", "no keys, no o");
     }
 
     #[test]
@@ -446,7 +625,7 @@ mod tests {
             &[Some(state(Phase::Waiting))],
             Some(0),
             true,
-            &Footer::Hint,
+            &Footer::Hint(Some(Open::Offer)),
             43_000,
         );
         assert!(l[2].contains("· 0:42 (usually about 1:10)"), "{}", l[2]);

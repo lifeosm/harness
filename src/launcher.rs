@@ -371,7 +371,31 @@ fn after(
         return Ok(());
     }
     let deadline = std::time::Duration::from_secs(cfg.summary.deadline_seconds);
-    watch::watch(&items, worker, since, deadline, cfg.ui.motion() && ui::mode().unicode);
+    let open = if cfg.summary.open {
+        watch::Open::Asked
+    } else {
+        watch::Open::Offer
+    };
+    let seen = watch::watch(
+        &items,
+        worker,
+        since,
+        deadline,
+        cfg.ui.motion() && ui::mode().unicode,
+        open,
+    );
+    // After the terminal is restored; never on detach or a signal. A worker
+    // lost on the way still leaves the notes it wrote.
+    if seen.end != watch::End::Detached && seen.open == watch::Open::Asked && !signals::asked_to_stop() {
+        let files: Vec<(&std::path::Path, &str)> = seen
+            .landed
+            .iter()
+            .map(|&i| (items[i].file.as_path(), items[i].note.as_str()))
+            .collect();
+        for (note, e) in open_notes(&files) {
+            say!(" {} harness: could not open {note}: {e}", ui::fail());
+        }
+    }
     Ok(())
 }
 
@@ -412,7 +436,56 @@ fn item(cfg: &Config, key: &str) -> watch::Item {
         result: get("result").unwrap_or_default(),
         usually_ms: summary::usual_duration(cfg),
         note: crate::paths::abbrev(&store::note_path(cfg, key)),
+        file: store::note_path(cfg, key),
     }
+}
+
+/// The system's opener: `open` on macOS, `xdg-open` elsewhere.
+const OPENER: &str = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+
+/// Opens notes with the system's default app, each by its absolute path,
+/// and returns those that failed with why. One second for all of them: a
+/// failure the opener reports later is not seen, and a signal stops what
+/// has not started and silences the rest.
+fn open_notes<'a>(files: &[(&std::path::Path, &'a str)]) -> Vec<(&'a str, String)> {
+    let mut failed = Vec::new();
+    let mut running = Vec::new();
+    for (file, note) in files {
+        if signals::asked_to_stop() {
+            break;
+        }
+        let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+        match Command::new(OPENER)
+            .arg(&file)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(c) => running.push((c, *note)),
+            Err(e) => failed.push((*note, format!("{OPENER}: {e}"))),
+        }
+    }
+    let start = std::time::Instant::now();
+    while !running.is_empty() && start.elapsed() < std::time::Duration::from_secs(1) {
+        running.retain_mut(|(c, note)| match c.try_wait() {
+            Ok(None) => true,
+            Ok(Some(s)) if s.success() => false,
+            Ok(Some(s)) => {
+                failed.push((*note, format!("{OPENER} exited with {}", s.code().unwrap_or(-1))));
+                false
+            }
+            Err(e) => {
+                failed.push((*note, format!("{OPENER}: {e}")));
+                false
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if signals::asked_to_stop() {
+        return Vec::new();
+    }
+    failed
 }
 
 /// The line prompt. `focus` and `draft`: what the card had chosen and typed

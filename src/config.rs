@@ -50,6 +50,9 @@ pub struct Summary {
     pub wait: bool,
     /// The whole summary job, retries included, in seconds.
     pub deadline_seconds: u64,
+    /// Whether the watch opens each note once its summary is written;
+    /// false: it names the note, and `o` opens it.
+    pub open: bool,
     /// The most of the dialogue sent to the model, in bytes; at least 4096.
     /// Unset: the model's own, see `Summary::limit_bytes`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,6 +84,7 @@ impl Default for Summary {
             effort: "max".into(),
             wait: true,
             deadline_seconds: 300,
+            open: false,
             limit_bytes: None,
             retry_delays: vec![0, 10, 60],
         }
@@ -512,6 +516,9 @@ pub fn template(rules: &[Rule], aliases: &BTreeMap<String, String>, commented: &
          wait = true\n\
          # The whole summary job, retries included, in seconds.\n\
          deadline_seconds = 300\n\
+         # true: the watch opens each note once its summary is written.\n\
+         # false: it names the note, and `o` opens it.\n\
+         open = false\n\
          # The most of the dialogue sent, in bytes. Over it, the human's turns\n\
          # stay whole and the agent's are shortened, then removed from the middle.\n\
          # Unset: the model's own, meant to keep under its long-prompt price\n\
@@ -610,11 +617,15 @@ mod tests {
         let set: Config = toml::from_str("[summary]\nmodel = \"claude-haiku-5-5\"\nlimit_bytes = 50000\n").unwrap();
         assert_eq!(set.summary.limit_bytes(30_000), 50_000, "the config wins, as is");
         assert!(cfg.ui.motion);
+        assert!(!cfg.summary.open);
         assert!(!cfg.codex.shared_server);
-        let kept: Config = toml::from_str("[codex]\nshared_server = true\n").unwrap();
-        assert!(kept.codex.shared_server);
+        let kept: Config = toml::from_str("[codex]\nshared_server = true\n[summary]\nopen = true\n").unwrap();
+        assert!(kept.codex.shared_server && kept.summary.open);
         let old: Config = toml::from_str("track_all = false\n").unwrap();
-        assert!(!old.codex.shared_server, "a config of 0.2.1 reads as before");
+        assert!(
+            !old.codex.shared_server && !old.summary.open,
+            "a config of 0.2.1 reads as before"
+        );
     }
 
     fn rule(path: &str, alias: &str) -> Rule {
