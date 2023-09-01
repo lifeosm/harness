@@ -68,6 +68,12 @@ enum Cmd {
         /// Return when the agent exits; the summary is written in the background.
         #[arg(long)]
         no_wait: bool,
+        /// Run the agent without its safety checks: Claude Code with
+        /// --dangerously-skip-permissions (no permission prompts), Codex with
+        /// --dangerously-bypass-approvals-and-sandbox (no approvals and no
+        /// sandbox). Only where something else contains the agent.
+        #[arg(long)]
+        yolo: bool,
         /// claude or codex.
         #[arg(value_parser = ["claude", "codex"])]
         agent: String,
@@ -183,7 +189,12 @@ fn main() -> ExitCode {
 fn run(cmd: Cmd) -> Result<i32> {
     match cmd {
         Cmd::Init { yes, no_hooks } => init::run(yes, no_hooks)?,
-        Cmd::With { no_wait, agent, args } => return launcher::run(&agent, &args, no_wait),
+        Cmd::With {
+            no_wait,
+            yolo,
+            agent,
+            args,
+        } => return launcher::run(&agent, &args, no_wait, yolo),
         Cmd::Mark { result, session, why } => {
             let cfg = Config::load()?;
             let result = launcher::parse_result(&result, "wip").unwrap_or(result);
@@ -426,10 +437,15 @@ fn read_secret(provider: &str) -> Result<String> {
 mod tests {
     use super::*;
 
-    fn with(argv: &str) -> std::result::Result<(bool, String, Vec<String>), clap::Error> {
+    fn with(argv: &str) -> std::result::Result<(bool, bool, String, Vec<String>), clap::Error> {
         let argv: Vec<std::ffi::OsString> = argv.split_whitespace().map(Into::into).collect();
         match Cli::try_parse_from(agent_args_as_is(argv))?.command {
-            Cmd::With { no_wait, agent, args } => Ok((no_wait, agent, args)),
+            Cmd::With {
+                no_wait,
+                yolo,
+                agent,
+                args,
+            } => Ok((no_wait, yolo, agent, args)),
             _ => panic!("not with"),
         }
     }
@@ -437,35 +453,38 @@ mod tests {
     #[test]
     fn the_options_of_harness_with_go_before_the_agent_only() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(with("harness with codex").unwrap(), (false, "codex".into(), vec![]));
         assert_eq!(
-            with("harness with --no-wait claude -c").unwrap(),
-            (true, "claude".into(), s(&["-c"]))
+            with("harness with codex").unwrap(),
+            (false, false, "codex".into(), vec![])
+        );
+        assert_eq!(
+            with("harness with --no-wait --yolo claude -c").unwrap(),
+            (true, true, "claude".into(), s(&["-c"]))
         );
         assert_eq!(
             with("harness with codex --help").unwrap(),
-            (false, "codex".into(), s(&["--help"])),
+            (false, false, "codex".into(), s(&["--help"])),
             "the agent's help, not harness's"
         );
         assert_eq!(
-            with("harness with codex --no-wait resume").unwrap(),
-            (false, "codex".into(), s(&["--no-wait", "resume"]))
+            with("harness with codex --no-wait --yolo resume").unwrap(),
+            (false, false, "codex".into(), s(&["--no-wait", "--yolo", "resume"]))
         );
         assert_eq!(
-            with("harness with codex -- exec").unwrap().2,
+            with("harness with codex -- exec").unwrap().3,
             s(&["--", "exec"]),
             "the user's -- reaches the agent"
         );
-        assert_eq!(with("harness with claude -p -- -x").unwrap().2, s(&["-p", "--", "-x"]));
+        assert_eq!(with("harness with claude -p -- -x").unwrap().3, s(&["-p", "--", "-x"]));
         assert_eq!(
-            with("harness with -- codex --help").unwrap().2,
+            with("harness with -- codex --help").unwrap().3,
             s(&["--help"]),
             "a -- before the agent ends harness's options already"
         );
-        assert_eq!(with("harness with --no-wait -- codex -- x").unwrap().2, s(&["--", "x"]));
+        assert_eq!(with("harness with --yolo -- codex -- x").unwrap().3, s(&["--", "x"]));
         let help = with("harness with --help").unwrap_err();
         assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
-        assert!(help.to_string().contains("--no-wait"));
+        assert!(help.to_string().contains("--yolo"));
         assert!(with("harness with gemini --help").is_err());
         assert!(with("harness with").is_err());
     }

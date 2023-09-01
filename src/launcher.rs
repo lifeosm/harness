@@ -28,7 +28,7 @@ use crate::summary;
 use crate::ui;
 use crate::watch;
 
-pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
+pub fn run(agent: &str, args: &[String], no_wait: bool, yolo: bool) -> Result<i32> {
     // Inside a tracked session: hand over to the agent, the hooks link it
     // to the outer session, from the markers its shell gives; in the shared
     // server they would not see them either.
@@ -36,13 +36,19 @@ pub fn run(agent: &str, args: &[String], no_wait: bool) -> Result<i32> {
         && state::load_launch(&tok).is_some_and(|l| l.ended_at.is_none())
     {
         let shared = Config::load().is_ok_and(|c| c.codex.shared_server);
-        let plan = invocation::plan(agent, args, shared, || invocation::probe(agent));
+        let plan = invocation::plan(agent, args, yolo, shared, || invocation::probe(agent));
+        if let Some(why) = plan.yolo_left_out {
+            say!("harness: --yolo left out: {why}");
+        }
         let err = Command::new(agent).args(&plan.args).exec();
         anyhow::bail!("run {agent}: {err}");
     }
 
     let cfg = Config::load()?;
-    let plan = invocation::plan(agent, args, cfg.codex.shared_server, || invocation::probe(agent));
+    let plan = invocation::plan(agent, args, yolo, cfg.codex.shared_server, || invocation::probe(agent));
+    if let Some(why) = plan.yolo_left_out {
+        say!("harness: --yolo left out: {why}");
+    }
     let mut cmd = Command::new(agent);
     cmd.args(&plan.args);
     state::prune_launches();

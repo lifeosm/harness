@@ -1,6 +1,6 @@
 //! What `harness with` adds to the agent's arguments: `--no-daemon` for an
 //! interactive Codex session, so that its hooks run in the TUI's own process
-//! and see the launch.
+//! and see the launch, and the agent's own flag for `--yolo`.
 //!
 //! The rule is an allowlist read from one `codex --help` of the binary that
 //! will run: harness never reimplements Codex's command line, and when it
@@ -11,6 +11,10 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Codex: skip approvals and the sandbox. `--yolo` is its hidden alias.
+pub const CODEX_YOLO: &str = "--dangerously-bypass-approvals-and-sandbox";
+/// Claude Code: skip every permission check.
+pub const CLAUDE_YOLO: &str = "--dangerously-skip-permissions";
 /// Run the session in the TUI's process, not in the shared server.
 pub const NO_DAEMON: &str = "--no-daemon";
 
@@ -376,19 +380,31 @@ pub struct Plan {
     pub kept: Option<Kept>,
     /// `--help` or `--version`: no session is expected.
     pub informational: bool,
+    /// Why `--yolo` was asked for and not added.
+    pub yolo_left_out: Option<&'static str>,
 }
 
-/// The plan for `harness with <agent> <args>`. `help` is asked only
+/// The plan for `harness with [--yolo] <agent> <args>`. `help` is asked only
 /// for Codex, and once.
-pub fn plan(agent: &str, args: &[String], shared_server: bool, help: impl FnOnce() -> Option<Help>) -> Plan {
+pub fn plan(
+    agent: &str,
+    args: &[String],
+    yolo: bool,
+    shared_server: bool,
+    help: impl FnOnce() -> Option<Help>,
+) -> Plan {
     let before = before_dashes(args);
     let has = |names: &[&str]| before.iter().any(|a| names.contains(&a.as_str()));
     let mut add: Vec<&str> = Vec::new();
     if agent != "codex" {
+        if yolo && !has(&[CLAUDE_YOLO]) {
+            add.push(CLAUDE_YOLO);
+        }
         return Plan {
-            args: args.to_vec(),
+            args: add.iter().map(|s| s.to_string()).chain(args.iter().cloned()).collect(),
             kept: None,
             informational: informational(args, &["-h", "--help", "-v", "--version"]),
+            yolo_left_out: None,
         };
     }
     let remote = before.iter().any(|a| a == "--remote" || a.starts_with("--remote="));
@@ -433,10 +449,35 @@ pub fn plan(agent: &str, args: &[String], shared_server: bool, help: impl FnOnce
             }));
         }
     }
+    // Codex refuses the flag with an approval choice of the user's own
+    // (`conflicts_with` in `tui/src/cli.rs`, `shared_options.rs`), and a
+    // command that runs no session has no use for it (`queue` refuses it).
+    let approvals = before.iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "-a" | "--ask-for-approval" | "--approve-for-me" | "--not-so-yolo"
+        ) || a.starts_with("--ask-for-approval=")
+            || (a.starts_with("-a") && !a.starts_with("--"))
+    });
+    let mut yolo_left_out = None;
+    if yolo && !has(&[CODEX_YOLO, "--yolo"]) && !informational {
+        yolo_left_out = match form {
+            _ if approvals => Some("the arguments choose the approvals"),
+            // `exec --remote` refuses it; the server configures the agent.
+            _ if remote => Some("with `--remote` the server configures the agent"),
+            Some(Form::Interactive | Form::Run) => None,
+            Some(Form::Other) => Some("this Codex command runs no session"),
+            _ => Some("harness could not tell which Codex command this is"),
+        };
+        if yolo_left_out.is_none() {
+            add.push(CODEX_YOLO);
+        }
+    }
     Plan {
         args: add.iter().map(|s| s.to_string()).chain(args.iter().cloned()).collect(),
         kept,
         informational,
+        yolo_left_out,
     }
 }
 
@@ -455,7 +496,7 @@ mod tests {
     }
 
     fn codex(args: &[String]) -> Vec<String> {
-        plan("codex", args, false, help).args
+        plan("codex", args, false, false, help).args
     }
 
     fn added(args: &str) -> bool {
@@ -563,27 +604,27 @@ mod tests {
     #[test]
     fn a_help_without_the_flag_or_none_adds_nothing_and_says_so() {
         let old = HELP.replace("--no-daemon", "--something-else");
-        let p = plan("codex", &v("resume 01a2"), false, || Help::parse(&old));
+        let p = plan("codex", &v("resume 01a2"), false, false, || Help::parse(&old));
         assert_eq!(p.args, v("resume 01a2"));
         assert_eq!(p.kept, Some(Kept::Unknown("this Codex has no `--no-daemon`")));
-        let p = plan("codex", &[], false, || None);
+        let p = plan("codex", &[], false, false, || None);
         assert!(p.args.is_empty());
         assert_eq!(p.kept, Some(Kept::Unknown("harness could not read `codex --help`")));
-        let p = plan("codex", &v("--brand-new-flag"), false, help);
+        let p = plan("codex", &v("--brand-new-flag"), false, false, help);
         assert_eq!(p.kept, Some(Kept::Unknown("harness could not read the arguments")));
-        let p = plan("codex", &v("--brand-new-flag --oss"), false, help);
+        let p = plan("codex", &v("--brand-new-flag --oss"), false, false, help);
         assert_eq!(p.kept, None, "--oss keeps it off the server anyway");
         assert_eq!(
-            plan("codex", &v("exec x"), false, || None).kept,
+            plan("codex", &v("exec x"), false, false, || None).kept,
             Some(Kept::Unknown("harness could not read `codex --help`"))
         );
-        assert_eq!(plan("codex", &v("exec x"), false, help).kept, None, "not a TUI");
-        assert_eq!(plan("codex", &v("--version"), false, || None).kept, None);
+        assert_eq!(plan("codex", &v("exec x"), false, false, help).kept, None, "not a TUI");
+        assert_eq!(plan("codex", &v("--version"), false, false, || None).kept, None);
     }
 
     #[test]
     fn the_key_and_remote_keep_the_server_and_say_so() {
-        let p = plan("codex", &[], true, help);
+        let p = plan("codex", &[], false, true, help);
         assert!(p.args.is_empty());
         assert_eq!(p.kept, Some(Kept::Key));
         for own in [
@@ -600,7 +641,7 @@ mod tests {
             "-c features={}",
             "-c features.foo=yes",
         ] {
-            let p = plan("codex", &v(own), true, help);
+            let p = plan("codex", &v(own), false, true, help);
             assert_eq!(p.kept, None, "{own}: Codex runs it in its own process");
             assert_eq!(p.args, v(own), "{own}: the key adds nothing");
         }
@@ -611,14 +652,22 @@ mod tests {
             "-c features={foo=true}",
             "-c tui={fullscreen_transcript=true}",
         ] {
-            assert_eq!(plan("codex", &v(shared), true, help).kept, Some(Kept::Key), "{shared}");
+            assert_eq!(
+                plan("codex", &v(shared), false, true, help).kept,
+                Some(Kept::Key),
+                "{shared}"
+            );
         }
         assert!(!uses_server(&[], true), "CODEX_EXEC_SERVER_URL picks another executor");
         assert!(uses_server(&[], false));
         for own in ["--approve-for-me", "--not-so-yolo"] {
-            assert_eq!(plan("codex", &v(own), true, help).kept, None, "{own} runs in process");
+            assert_eq!(
+                plan("codex", &v(own), false, true, help).kept,
+                None,
+                "{own} runs in process"
+            );
         }
-        let p = plan("codex", &v("-C exec e fix"), true, help);
+        let p = plan("codex", &v("-C exec e fix"), false, true, help);
         assert_eq!(
             p.kept,
             Some(Kept::Unknown("`[codex] shared_server = true` keeps the server")),
@@ -630,35 +679,128 @@ mod tests {
             "-c use_legacy_landlock=true",
         ] {
             assert_eq!(
-                plan("codex", &v(spelled), true, help).kept,
+                plan("codex", &v(spelled), false, true, help).kept,
                 Some(Kept::Key),
                 "{spelled}"
             );
         }
         let quoted = vec!["-c".to_string(), "tui.fullscreen_transcript = true".to_string()];
         assert_eq!(
-            plan("codex", &quoted, true, help).kept,
+            plan("codex", &quoted, false, true, help).kept,
             Some(Kept::Key),
             "a key with spaces"
         );
-        let p = plan("codex", &v("-- --oss"), true, help);
+        let p = plan("codex", &v("-- --oss"), false, true, help);
         assert_eq!(p.kept, Some(Kept::Key), "after -- it is a prompt");
-        let p = plan("codex", &v("--remote unix://"), false, help);
+        let p = plan("codex", &v("--remote unix://"), false, false, help);
         assert_eq!(p.kept, Some(Kept::Remote));
-        let p = plan("codex", &v("exec x"), true, help);
+        let p = plan("codex", &v("exec x"), false, true, help);
         assert_eq!(p.kept, None, "only interactive forms");
-        let p = plan("codex", &v("--no-daemon"), true, help);
+        let p = plan("codex", &v("--no-daemon"), false, true, help);
         assert_eq!(p.kept, None, "the user's own flag wins over the key");
     }
 
     #[test]
+    fn yolo_adds_the_documented_flag_once() {
+        let p = plan("codex", &[], true, false, help);
+        assert_eq!(p.args, [NO_DAEMON, CODEX_YOLO]);
+        let p = plan("codex", &v("exec fix"), true, false, help);
+        assert_eq!(p.args, [CODEX_YOLO, "exec", "fix"], "a root flag that exec inherits");
+        for given in ["--yolo", CODEX_YOLO] {
+            let a = v(&format!("resume {given} 01a2"));
+            let p = plan("codex", &a, true, false, help);
+            assert_eq!(p.args[1..], a[..], "{given}: never a repeat");
+        }
+        let a = v("-- --yolo");
+        let p = plan("codex", &a, true, false, help);
+        assert_eq!(
+            p.args,
+            [NO_DAEMON, CODEX_YOLO, "--", "--yolo"],
+            "after -- it is a prompt"
+        );
+        let p = plan("codex", &[], false, false, help);
+        assert_eq!(p.args, [NO_DAEMON], "no --yolo, no flag");
+        // An approval choice of the user's own wins; Codex refuses the pair.
+        for own in [
+            "--approve-for-me",
+            "--not-so-yolo",
+            "-a never",
+            "--ask-for-approval=never",
+            "-anever",
+        ] {
+            let p = plan("codex", &v(own), true, false, help);
+            assert_eq!(p.args[1..], v(own)[..], "{own}");
+            assert_eq!(p.yolo_left_out, Some("the arguments choose the approvals"), "{own}");
+        }
+        let p = plan("codex", &v("queue --thread t --message m"), true, false, help);
+        assert_eq!(p.args, v("queue --thread t --message m"), "queue refuses it");
+        assert_eq!(p.yolo_left_out, Some("this Codex command runs no session"));
+        for unread in ["-C exec queue --thread t --message m", "--brand-new-flag"] {
+            let p = plan("codex", &v(unread), true, false, help);
+            assert!(!p.args.contains(&CODEX_YOLO.to_string()), "{unread}");
+            assert_eq!(
+                p.yolo_left_out,
+                Some("harness could not tell which Codex command this is")
+            );
+        }
+        let p = plan("codex", &v("queue --thread t --message m"), true, false, || None);
+        assert_eq!(p.args, v("queue --thread t --message m"), "no help, no flag");
+        for remote in [
+            "exec --remote unix:// fix",
+            "--remote unix:// exec fix",
+            "e --remote=unix:// fix",
+            "--remote unix://",
+        ] {
+            let p = plan("codex", &v(remote), true, false, help);
+            assert!(!p.args.contains(&CODEX_YOLO.to_string()), "{remote}");
+            assert_eq!(p.yolo_left_out, Some("with `--remote` the server configures the agent"));
+        }
+        for remote in [
+            "exec --remote unix:// fix",
+            "--remote unix:// e fix",
+            "exec fix --remote=ws://h:1",
+        ] {
+            assert_eq!(
+                plan("codex", &v(remote), false, false, help).kept,
+                Some(Kept::Remote),
+                "{remote}"
+            );
+        }
+        assert_eq!(plan("codex", &v("exec fix"), false, false, help).kept, None);
+        assert_eq!(
+            plan("codex", &v("agents --remote unix://"), false, false, help).kept,
+            Some(Kept::Remote)
+        );
+        assert_eq!(
+            plan("codex", &v("--remote unix:// review --uncommitted"), false, false, help).kept,
+            None,
+            "review refuses --remote"
+        );
+        let p = plan("codex", &v("review"), true, false, help);
+        assert_eq!(p.args, [CODEX_YOLO, "review"]);
+        assert_eq!(p.yolo_left_out, None);
+
+        let p = plan("claude", &v("--resume 1f2e"), true, false, || {
+            panic!("no probe for claude")
+        });
+        assert_eq!(p.args, [CLAUDE_YOLO, "--resume", "1f2e"]);
+        let a = v("--dangerously-skip-permissions -c");
+        assert_eq!(plan("claude", &a, true, false, || None).args, a);
+        assert_eq!(plan("claude", &a, false, false, || None).args, a);
+        assert_eq!(
+            plan("claude", &v("-- x"), true, false, || None).args,
+            [CLAUDE_YOLO, "--", "x"]
+        );
+    }
+
+    #[test]
     fn help_and_version_expect_no_session() {
-        assert!(plan("claude", &v("--version"), false, || None).informational);
-        assert!(plan("claude", &v("-v"), false, || None).informational);
-        assert!(!plan("claude", &v("-- -v"), false, || None).informational);
-        assert!(plan("codex", &v("--help"), false, help).informational);
-        assert!(plan("codex", &v("-V"), false, || None).informational);
-        assert!(!plan("codex", &[], false, help).informational);
+        assert!(plan("claude", &v("--version"), false, false, || None).informational);
+        assert!(plan("claude", &v("-v"), false, false, || None).informational);
+        assert!(!plan("claude", &v("-- -v"), false, false, || None).informational);
+        assert!(plan("codex", &v("--help"), false, false, help).informational);
+        assert!(plan("codex", &v("-V"), false, false, || None).informational);
+        assert!(!plan("codex", &[], false, false, help).informational);
     }
 
     #[test]
