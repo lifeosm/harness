@@ -16,7 +16,7 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-30T09:15:02Z
-updatedAt: 2026-11-30T09:46:13Z
+updatedAt: 2026-11-30T11:57:50Z
 lastEditedAt: 2026-11-30T09:46:13Z
 closedAt: null
 ---
@@ -53,3 +53,7 @@ When the summary is written while harness waits, the watch ends with `summary wr
 ## Out of scope
 
 Choosing the app (an editor, an `obsidian://` link); opening notes from `harness mark` or other commands; openers of other platforms.
+
+<!-- 2026-11-30T11:57Z https://github.com/lifeosm/harness/issues/22#issuecomment-7277759011
+Known limit of v0.2.2, accepted for the patch: the openers of the notes get one shared second after the terminal is restored. A failure an opener reports within it is one line; a failure reported later is not seen, so the exit is never held longer than that second.
+-->

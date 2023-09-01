@@ -16,7 +16,7 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-30T09:15:06Z
-updatedAt: 2026-11-30T09:46:15Z
+updatedAt: 2026-11-30T11:57:53Z
 lastEditedAt: 2026-11-30T09:46:15Z
 closedAt: null
 ---
@@ -46,3 +46,9 @@ $ harness with --yolo claude         # expected: claude --dangerously-skip-permi
 ## Out of scope
 
 Recording the mode in the note ([[HRNS-26]]); shell completion ([[HRNS-27]]); making the mode a default in the config; carrying the mode into the printed resume command.
+
+<!-- 2026-11-30T11:57Z https://github.com/lifeosm/harness/issues/23#issuecomment-7277759906
+Known limits of v0.2.2, accepted for the patch:
+- The line `harness: --yolo left out: <why>` is printed before the agent starts, so Codex's TUI takes the screen right after it and the line is easy to miss until exit. Repeating it after the agent exits is a candidate for v0.3.
+- Any argument before `--` that starts with `-a` counts as a choice of approvals, an option's value included (`-C -abc`); `--yolo` is then left out, with its line. The failure is the safe one: the agent keeps its checks.
+-->

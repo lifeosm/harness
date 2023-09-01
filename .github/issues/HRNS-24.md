@@ -16,7 +16,7 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-30T09:36:27Z
-updatedAt: 2026-11-30T11:49:02Z
+updatedAt: 2026-11-30T11:57:55Z
 lastEditedAt: 2026-11-30T09:46:18Z
 closedAt: null
 ---
@@ -70,4 +70,8 @@ Keeping the server and linking the session some other way, which is [[HRNS-25]];
 
 <!-- 2026-11-30T11:48Z https://github.com/lifeosm/harness/issues/24#issuecomment-7277565375
 On the time bound of the help probe, for a later decision. `harness with codex` runs its own `codex --help` before every launch, even when the user asked for no help, to learn the subcommands and whether this Codex has `--no-daemon`. The probe is bounded at 1 s for its exit and its output together; past that, harness starts Codex with the arguments as given and the no-session line says it could not read the help. The case it guards is mostly synthetic: `codex --help` answers in about 10 ms, and a hang needs a wrapper around `codex` that is slow to start or leaves a child holding the pipe. The test with a wrapper that leaves `sleep 30` on the pipe exists to prove that bound, not because such a wrapper was seen. Keeping it is cheap (a few lines and one test); dropping it would make a hung probe hang the launch with no word.
+-->
+
+<!-- 2026-11-30T11:57Z https://github.com/lifeosm/harness/issues/24#issuecomment-7277760830
+Known limit of v0.2.2, accepted for the patch: `/new` is told from a session started under the agent by the process that reports it, the first process above the hook that is not a shell. A hook command run through a non-shell wrapper (`env …`, `timeout …`, `mise exec …`) reports a new process each time, so `/new` there falls back to v0.2.1: a thread of the last root, with no note or card of its own. `harness hooks install` writes a bare command, so this needs a hand-edited hook.
 -->
