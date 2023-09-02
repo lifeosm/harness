@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-30T09:15:06Z
-updatedAt: 2026-11-30T11:57:53Z
-lastEditedAt: 2026-11-30T09:46:15Z
-closedAt: null
+updatedAt: 2026-11-30T12:20:26Z
+lastEditedAt: 2026-11-30T12:19:49Z
+closedAt: 2026-11-30T12:20:26Z
 ---
 
 # with: --yolo runs either agent without approvals or sandbox
@@ -37,11 +37,11 @@ $ harness with --yolo claude         # expected: claude --dangerously-skip-permi
 
 ## Acceptance criteria
 
-- [ ] Investigation, before code, in the spec of [[HRNS-24]] or one of its own: the documented flag of each agent (Claude Code bypasses permission checks; Codex bypasses approvals and its sandbox), where it goes when a subcommand follows (`codex resume`, `codex exec`), and what a repeat does (Codex refuses it; Claude Code accepts it).
-- [ ] `harness with --yolo claude|codex [args]` adds the agent's documented flag, not an undocumented alias, as the first argument. Nothing is added when the arguments before `--` already carry it or its alias (`--yolo` for Codex), so Codex never sees a repeat.
-- [ ] harness reads its own options only before the agent; everything after the agent goes to it as is. Today clap also takes `--no-wait` and `--help` after the agent (`harness with codex --help` prints harness's help); a `try_parse_from` test pins the new rule.
-- [ ] `harness with --help` and the README show `--yolo` and say plainly what it turns off for each agent.
-- [ ] Unit tests cover the arguments for both agents, with the flag given and not, its alias, `--`, and a subcommand. No end-to-end run with a real model goes without its sandbox: the stand-in agent checks the arguments.
+- [x] Investigation, before code, in the spec of [[HRNS-24]] or one of its own: the documented flag of each agent (Claude Code bypasses permission checks; Codex bypasses approvals and its sandbox), where it goes when a subcommand follows (`codex resume`, `codex exec`), and what a repeat does (Codex refuses it; Claude Code accepts it).
+- [x] `harness with --yolo claude|codex [args]` adds the agent's documented flag, not an undocumented alias, as the first argument. Nothing is added when the arguments before `--` already carry it or its alias (`--yolo` for Codex), so Codex never sees a repeat.
+- [x] harness reads its own options only before the agent; everything after the agent goes to it as is. Today clap also takes `--no-wait` and `--help` after the agent (`harness with codex --help` prints harness's help); a `try_parse_from` test pins the new rule.
+- [x] `harness with --help` and the README show `--yolo` and say plainly what it turns off for each agent.
+- [x] Unit tests cover the arguments for both agents, with the flag given and not, its alias, `--`, and a subcommand. No end-to-end run with a real model goes without its sandbox: the stand-in agent checks the arguments.
 
 ## Out of scope
 

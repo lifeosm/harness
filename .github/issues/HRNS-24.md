@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-30T09:36:27Z
-updatedAt: 2026-11-30T11:57:55Z
-lastEditedAt: 2026-11-30T09:46:18Z
-closedAt: null
+updatedAt: 2026-11-30T12:20:28Z
+lastEditedAt: 2026-11-30T12:19:52Z
+closedAt: 2026-11-30T12:20:28Z
 ---
 
 # with: record codex sessions that run in the shared app server
@@ -58,11 +58,11 @@ What a session run this way does not get, and only it, while other sessions of t
 ## Acceptance criteria
 
 - [ ] Investigation, before code, with the Codex version and the date in a dated spec in `docs/specs/`, against its source and in a real terminal with the server running: a new session, `resume` and `fork` with `--no-daemon` run their hooks with the launch's environment; the hooks stay trusted; Codex shows no warning; what `/new` sends to `SessionStart`; what happens when `resume` opens a thread the server still has loaded (read-only view, intact history, a writable resume after the server lets it go); whether `agents` should take the flag; since which version `--no-daemon` exists. The spec also holds the argument facts [[HRNS-23]] needs: the root position and that Codex refuses a repeated flag.
-- [ ] harness decides from the arguments before `--` and from one bounded `codex --help` of the resolved binary, never in a hook: it adds `--no-daemon` as the first argument when no Codex subcommand is named or the first one is `resume` or `fork` (an allowlist; `agents` as the spec says). It adds nothing for any other subcommand (`exec`, `queue`, `remote-control`, `archive`, …), with `--remote` or `--remote=…`, when `--no-daemon` is already there (Codex refuses a repeat), when an option value equals a subcommand name, or when the help does not list the flag or cannot be read: then the arguments go as given, in one launch.
-- [ ] `[codex] shared_server = true` keeps the shared server; the default is `false`. The cause "run by the shared Codex server" in [[HRNS-21]] names this key or `--remote`, and only for the forms the rule above calls interactive.
+- [x] harness decides from the arguments before `--` and from one bounded `codex --help` of the resolved binary, never in a hook: it adds `--no-daemon` as the first argument when no Codex subcommand is named or the first one is `resume` or `fork` (an allowlist; `agents` as the spec says). It adds nothing for any other subcommand (`exec`, `queue`, `remote-control`, `archive`, …), with `--remote` or `--remote=…`, when `--no-daemon` is already there (Codex refuses a repeat), when an option value equals a subcommand name, or when the help does not list the flag or cannot be read: then the arguments go as given, in one launch.
+- [x] `[codex] shared_server = true` keeps the shared server; the default is `false`. The cause "run by the shared Codex server" in [[HRNS-21]] names this key or `--remote`, and only for the forms the rule above calls interactive.
 - [ ] With the server running, a launch links its session, the note appears on the first `Stop`, and the card follows the exit; the exit code stays the agent's. `/new` in that TUI gets its own root, note and card, as `/clear` does in Claude Code (today a second `startup` source with the launch's token becomes a thread of the last root, `src/hook.rs`).
-- [ ] The README and the changelog lead with it: `harness with codex` runs Codex without the shared server, what that turns off for the session, and how to keep the server.
-- [ ] Unit tests cover the rule on `-m resume`, a quoted prompt, `-- exec`, `exec` and its alias, `queue`, `--remote ADDR` and `--remote=ADDR` on either side of `resume`, a repeated flag, a missing flag in the help, and the real parser of `harness with`. The check with the server running is a manual scenario of the release: `tests/e2e.sh` runs `codex exec` with `-c` overrides, which already keep Codex off the server.
+- [x] The README and the changelog lead with it: `harness with codex` runs Codex without the shared server, what that turns off for the session, and how to keep the server.
+- [x] Unit tests cover the rule on `-m resume`, a quoted prompt, `-- exec`, `exec` and its alias, `queue`, `--remote ADDR` and `--remote=ADDR` on either side of `resume`, a repeated flag, a missing flag in the help, and the real parser of `harness with`. The check with the server running is a manual scenario of the release: `tests/e2e.sh` runs `codex exec` with `-c` overrides, which already keep Codex off the server.
 
 ## Out of scope
 
@@ -74,4 +74,8 @@ On the time bound of the help probe, for a later decision. `harness with codex` 
 
 <!-- 2026-11-30T11:57Z https://github.com/lifeosm/harness/issues/24#issuecomment-7277760830
 Known limit of v0.2.2, accepted for the patch: `/new` is told from a session started under the agent by the process that reports it, the first process above the hook that is not a shell. A hook command run through a non-shell wrapper (`env …`, `timeout …`, `mise exec …`) reports a new process each time, so `/new` there falls back to v0.2.1: a thread of the last root, with no note or card of its own. `harness hooks install` writes a bare command, so this needs a hand-edited hook.
+-->
+
+<!-- 2026-11-30T12:19Z https://github.com/lifeosm/harness/issues/24#issuecomment-7278283476
+Shipped in v0.2.2 (https://github.com/lifeosm/harness/releases/tag/v0.2.2). Two criteria stay unticked: they need a real terminal with Codex's shared server running, and the maintainer released without them. The live checks of the investigation (a resume of a thread the server still has loaded, `fork`, trust in process) and `/new` getting its own note and card are in `.github/self-control.md`, "In the first days of v0.2.2"; what fails there becomes an issue for the next patch.
 -->
