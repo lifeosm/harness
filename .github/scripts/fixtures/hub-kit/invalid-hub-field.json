@@ -1,0 +1,1 @@
+{ "hub": "install", "expect": "is not a field of the install hub", "record": { "schema": 1, "name": "x", "repository": "o/x", "title": "X", "emoji": null, "tagline": "t", "summary": "s", "site": null, "changelog": null, "kind": "tool", "status": "active", "icon": null, "og": null, "hub": { "local": "http://x.localhost:1234/" }, "publisher": "maintainer" } }

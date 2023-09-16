@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "title": "Tact Reminders",
+  "emoji": "📅",
+  "tagline": "See every deadline coming.",
+  "summary": "Keep reminders as Markdown notes with a window from start to due, see what is hot on one timeline and let your agent propose a change you apply.",
+  "site": "https://reminders.octolab.org/",
+  "changelog": "https://reminders.octolab.org/changelog/v{version}/",
+  "kind": "service",
+  "status": "active",
+  "icon": "docs/public/icon.svg",
+  "og": "docs/public/og.png",
+  "hubs": {
+    "skills": {
+      "description": "Teach your coding agent to read and change Markdown reminders with the Tact Reminders CLI and MCP tools",
+      "keywords": ["reminders", "markdown", "obsidian", "deadlines", "cli"],
+      "skill": "skills/reminders",
+      "extra-skills": ["sync"],
+      "binary": "remindersctl",
+      "embedded": true,
+      "guide": "https://reminders.octolab.org/agents/",
+      "install": "brew install --formula octolab/tap/reminders",
+      "skills": {
+        "reminders": "Lists today’s windows, compares deadlines, creates and edits a note, completes, reopens and snoozes it through remindersctl or MCP.",
+        "sync": "Imports an Apple Reminders list into the vault or exports the vault to it, with a plan to review before anything is written."
+      }
+    },
+    "tap": { "local": "http://reminders.localhost:17843/", "open": true },
+    "install": { "check": "remindersctl version" },
+    "vanity": { "install": "go install go.octolab.org/tact/reminders/cmd/...@latest" }
+  }
+}

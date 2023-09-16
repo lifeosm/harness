@@ -1,0 +1,1 @@
+{ "hub": "skills", "expect": "changelog must be an https URL with {version}", "record": { "schema": 1, "name": "x", "repository": "o/x", "title": "X", "emoji": null, "tagline": "t", "summary": "s", "site": null, "changelog": "https://x.example/changelog/", "kind": "tool", "status": "active", "icon": null, "og": null, "hub": {}, "publisher": "maintainer" } }

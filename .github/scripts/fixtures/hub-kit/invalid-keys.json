@@ -1,0 +1,1 @@
+{ "hub": "tap", "expect": "keys must be exactly", "record": { "schema": 1, "name": "x", "title": "X", "tagline": "t", "summary": "s", "kind": "tool", "status": "active", "hub": {}, "publisher": "maintainer" } }

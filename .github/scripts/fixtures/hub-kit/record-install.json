@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "name": "reminders",
+  "repository": "tact-app/reminders",
+  "title": "Tact Reminders",
+  "emoji": "\ud83d\udcc5",
+  "tagline": "See every deadline coming.",
+  "summary": "Keep reminders as Markdown notes with a window from start to due, see what is hot on one timeline and let your agent propose a change you apply.",
+  "site": "https://reminders.octolab.org/",
+  "changelog": "https://reminders.octolab.org/changelog/v{version}/",
+  "kind": "service",
+  "status": "active",
+  "icon": "icon.svg",
+  "og": null,
+  "hub": {
+    "check": "remindersctl version"
+  },
+  "publisher": "octomation/install-action@v1.2.3"
+}

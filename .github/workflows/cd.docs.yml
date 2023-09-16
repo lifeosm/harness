@@ -5,10 +5,14 @@ on:
     branches: [ main ]
     paths:
       - '.github/actions/**'
+      # the card and the Formula config: card.test.mjs and
+      # goreleaser-check.test.mjs read them
+      - '.github/card.json'
       - '.github/scripts/**'
       - '.github/settings.json'
       # every workflow: workflows.test.mjs refuses an action pinned by tag
       - '.github/workflows/**'
+      - '.goreleaser.yml'
       - 'Taskfile'
       - 'bin/lib/**'
       - 'docs/**'
@@ -17,9 +21,11 @@ on:
     branches: [ main ]
     paths:
       - '.github/actions/**'
+      - '.github/card.json'
       - '.github/scripts/**'
       - '.github/settings.json'
       - '.github/workflows/**'
+      - '.goreleaser.yml'
       - 'Taskfile'
       - 'bin/lib/**'
       - 'docs/**'

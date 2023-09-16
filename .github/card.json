@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "title": "harness",
+  "emoji": "🪢",
+  "tagline": "Agents that learn from your real work.",
+  "summary": "Start Claude Code or Codex through harness: when the agent exits, you mark the session success, failure or wip, and harness keeps it as a note on your machine.",
+  "site": "https://harness.octolab.org/",
+  "kind": "tool",
+  "status": "active",
+  "icon": "docs/public/icon.svg",
+  "og": "docs/public/og.png",
+  "hubs": {
+    "tap": {}
+  }
+}
