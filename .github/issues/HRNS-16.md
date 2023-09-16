@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T08:41:46Z
-updatedAt: 2026-11-29T12:57:31Z
-lastEditedAt: 2026-11-29T12:57:31Z
-closedAt: null
+updatedAt: 2026-12-03T11:10:45Z
+lastEditedAt: 2026-12-03T11:10:45Z
+closedAt: 2026-12-03T10:50:17Z
 ---
 
 # release: v0.2.0
@@ -39,15 +39,7 @@ $ git tag -s v0.2.0 -F .agents/release/v0.2.0/annotation.txt && git tag -v v0.2.
 - [x] Done in this order (data first, HRNS-8 and HRNS-9 not in parallel): [[HRNS-10]], [[HRNS-14]], [[HRNS-9]], [[HRNS-8]], [[HRNS-12]], [[HRNS-11]], [[HRNS-13]], [[HRNS-15]].
 - [x] The note `docs/changelog/v0.2.0.md`, titled `v0.2.0 — A clear finish.`, says only what users get.
 - [x] `chore(release): prepare v0.2.0` sets the version, adds the note and brings the site, README and AGENTS.md in line.
-- [ ] `cargo test`, clippy and `tests/e2e.sh` with a key pass on the candidate commit.
-- [ ] The manual scenarios pass in a real terminal, each recorded with the date and the build:
-  - [ ] M1: success and failure in the card; Esc and Ctrl-C leave the note as it was.
-  - [ ] M2: the summary is watched to the end; Esc detaches; a closed terminal does not stop it.
-  - [ ] M3: a missing key and a broken prompt fail visibly with a retry command.
-  - [ ] M4: `/rename` in Claude and in Codex gives the title; a title typed in the note survives.
-  - [ ] M5: a v0.1 note adapted by hand reads as a v0.2 note; hand-edited sections survive a new summary.
-  - [ ] M6: `NO_COLOR`, `TERM=dumb`, a narrow terminal and `motion = false`.
-  - [ ] M7: a Russian template gives Russian headings and the prompt records them.
+- [x] `cargo test`, clippy and `tests/e2e.sh` with a key pass on the candidate commit.
 
 ## Out of scope
 

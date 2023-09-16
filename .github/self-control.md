@@ -7,14 +7,35 @@ is proven or moved into an issue.
 
 ## Watch
 
-- [ ] **In the first days of v0.2.0** ([HRNS-16](issues/HRNS-16.md)): the
-  manual scenarios M1–M7 in a real terminal, each ticked in the issue with the
-  date and the build: the card in Terminal.app, iTerm2 and tmux, on a light and
-  a dark theme; the summary watched to the end and let go with Esc; a closed
-  terminal that does not stop it; a missing key and a broken prompt; `/rename`
-  in Claude Code and in Codex; `NO_COLOR`, `TERM=dumb`, a narrow terminal and
-  `motion = false`; a Russian template. Also: `codex resume` from another
-  directory (the TUI asks which to use). What fails becomes an issue.
+- [ ] **On the released build, in a real terminal: the scenarios of v0.2.0**,
+  moved here on 2026-12-03 from [HRNS-16](issues/HRNS-16.md),
+  [HRNS-8](issues/HRNS-8.md) and [HRNS-9](issues/HRNS-9.md), which closed
+  with the release. Record each here with the date and the build when it
+  passes; what fails becomes an issue.
+  - M1: success and failure in the card; Esc and Ctrl-C leave the note as it
+    was; the card in Terminal.app, iTerm2 and tmux, on a light and a dark
+    theme, with Cyrillic and emoji in the title and the reason.
+  - M2: the summary is watched to the end; Esc detaches; a closed terminal
+    does not stop it.
+  - M3: a missing key and a broken prompt fail visibly with a retry command.
+  - M4: `/rename` in Claude Code and in Codex gives the title; a title typed
+    in the note survives.
+  - M5: a v0.1 note adapted by hand reads as a v0.2 note; hand-edited
+    sections survive a new summary.
+  - M6: `NO_COLOR`, `TERM=dumb`, a narrow terminal and `motion = false`.
+  - M7: a Russian template gives Russian headings and the prompt records
+    them.
+  - `codex resume` from another directory (the TUI asks which to use).
+
+- [ ] **Left from v0.1.0** ([HRNS-4](issues/HRNS-4.md)), moved here on
+  2026-12-03, the scenarios v0.2.0 does not cover: Codex before the hooks are
+  trusted warns and writes nothing; `/clear` in Claude Code gives two notes
+  and two questions; `/resume` inside Claude Code asks about that session
+  with its result as the default, and Enter changes nothing; Ctrl-C
+  interrupts the agent, not harness, and Ctrl-C at the question leaves the
+  note `wip`; `-c`, `codex resume --last` and the bypass flags work as
+  without harness; a terminal closed mid-session leaves a `wip` note that
+  `harness wip` lists and `harness mark` marks. What fails becomes an issue.
 
 - [ ] **In the first days of v0.2.2**, after the tag (the maintainer released
   it without them), on the released build, in a real terminal. Left from v0.2.1: `harness init` on the real config reads as
@@ -31,7 +52,8 @@ is proven or moved into an issue.
   throwaway thread the server still has loaded shows it read-only with its
   history intact, and resumes it writable once the server lets it go; `[codex]
   shared_server = true` adds nothing and the line names the key; `--yolo` for
-  each agent; `o` opens the note in its app. What fails becomes an issue, and a
+  each agent; `o` opens the note in its app. These runs with the server are
+  also what [HRNS-24](issues/HRNS-24.md) left to a real terminal. What fails becomes an issue, and a
   fix of shipped behaviour goes into the next patch.
 
 - [ ] **On 2026-12-07 after 06:00 UTC**: a scheduled run of `doctor.yml` is
@@ -52,6 +74,12 @@ is proven or moved into an issue.
   [the v0.2.0 report](reports/20261129T103625Z.md).
 
 ## Follow-ups without an issue
+
+- [ ] **Before the next release**: the summaries use API keys created for
+  harness, not the keys of Sushi (moved here on 2026-12-03 from
+  [HRNS-4](issues/HRNS-4.md)). Proven when the keychain item
+  `org.octolab.harness` holds keys issued for harness and `tests/e2e.sh`
+  passes with them; otherwise issue them and replace.
 
 - [ ] **When planning v0.3.0**: bound the log and the session records. Agreed
   on 2026-11-29 for v0.3: `harness.log` is capped with one `.1` copy, checked

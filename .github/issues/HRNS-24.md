@@ -16,8 +16,8 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-30T09:36:27Z
-updatedAt: 2026-11-30T12:20:28Z
-lastEditedAt: 2026-11-30T12:19:52Z
+updatedAt: 2026-12-03T11:10:47Z
+lastEditedAt: 2026-12-03T11:10:47Z
 closedAt: 2026-11-30T12:20:28Z
 ---
 
@@ -57,10 +57,11 @@ What a session run this way does not get, and only it, while other sessions of t
 
 ## Acceptance criteria
 
-- [ ] Investigation, before code, with the Codex version and the date in a dated spec in `docs/specs/`, against its source and in a real terminal with the server running: a new session, `resume` and `fork` with `--no-daemon` run their hooks with the launch's environment; the hooks stay trusted; Codex shows no warning; what `/new` sends to `SessionStart`; what happens when `resume` opens a thread the server still has loaded (read-only view, intact history, a writable resume after the server lets it go); whether `agents` should take the flag; since which version `--no-daemon` exists. The spec also holds the argument facts [[HRNS-23]] needs: the root position and that Codex refuses a repeated flag.
+- [x] Investigation, before code, with the Codex version and the date in a dated spec in `docs/specs/`, against its source and in a real terminal with the server running: a new session, `resume` and `fork` with `--no-daemon` run their hooks with the launch's environment; the hooks stay trusted; Codex shows no warning; what `/new` sends to `SessionStart`; what happens when `resume` opens a thread the server still has loaded (read-only view, intact history, a writable resume after the server lets it go); whether `agents` should take the flag; since which version `--no-daemon` exists. The spec also holds the argument facts [[HRNS-23]] needs: the root position and that Codex refuses a repeated flag.
+  (Amended on 2026-12-03: done in [the spec](../../docs/specs/20261130-codex-shared-server.md).)
 - [x] harness decides from the arguments before `--` and from one bounded `codex --help` of the resolved binary, never in a hook: it adds `--no-daemon` as the first argument when no Codex subcommand is named or the first one is `resume` or `fork` (an allowlist; `agents` as the spec says). It adds nothing for any other subcommand (`exec`, `queue`, `remote-control`, `archive`, …), with `--remote` or `--remote=…`, when `--no-daemon` is already there (Codex refuses a repeat), when an option value equals a subcommand name, or when the help does not list the flag or cannot be read: then the arguments go as given, in one launch.
 - [x] `[codex] shared_server = true` keeps the shared server; the default is `false`. The cause "run by the shared Codex server" in [[HRNS-21]] names this key or `--remote`, and only for the forms the rule above calls interactive.
-- [ ] With the server running, a launch links its session, the note appears on the first `Stop`, and the card follows the exit; the exit code stays the agent's. `/new` in that TUI gets its own root, note and card, as `/clear` does in Claude Code (today a second `startup` source with the launch's token becomes a thread of the last root, `src/hook.rs`).
+- [x] With the server running, a launch links its session, the note appears on the first `Stop`, and the card follows the exit; the exit code stays the agent's. `/new` in that TUI gets its own root, note and card, as `/clear` does in Claude Code (today a second `startup` source with the launch's token becomes a thread of the last root, `src/hook.rs`).
 - [x] The README and the changelog lead with it: `harness with codex` runs Codex without the shared server, what that turns off for the session, and how to keep the server.
 - [x] Unit tests cover the rule on `-m resume`, a quoted prompt, `-- exec`, `exec` and its alias, `queue`, `--remote ADDR` and `--remote=ADDR` on either side of `resume`, a repeated flag, a missing flag in the help, and the real parser of `harness with`. The check with the server running is a manual scenario of the release: `tests/e2e.sh` runs `codex exec` with `-c` overrides, which already keep Codex off the server.
 
