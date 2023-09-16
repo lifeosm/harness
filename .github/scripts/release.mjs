@@ -4,12 +4,15 @@
 //   release.mjs signature <tag>                   GitHub verifies the tag's signature (CI)
 //   release.mjs preflight                         the Releaser secrets exist; outputs the tap (CI)
 //   release.mjs render <tag> [--out <file>]       the note without its frontmatter; prints its title
+//   release.mjs hubs [--tag <tag>] [--fix]        the hubs of cd.yml admit this repository; --fix prints the gh api calls
 
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { HUBS, MANIFEST_PATH, admission, admitted, checkManifest, checkPng, checkSvg } from './hub-kit.mjs'
 
 const SETTINGS = '.github/settings.json'
+const CD = '.github/workflows/cd.yml'
 
 export function settings(text = readFileSync(SETTINGS, 'utf8')) {
   const r = JSON.parse(text)['x-release'] || {}
@@ -58,8 +61,27 @@ export function check(tag, read = (p) => (existsSync(p) ? readFileSync(p, 'utf8'
   return errors
 }
 
+// gh fails with what it printed on stderr
 function gh(...args) {
-  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  try {
+    return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  } catch (e) {
+    const err = new Error((e.stderr || e.message || '').trim())
+    err.status = e.status
+    throw err
+  }
+}
+
+function tryGit(...args) {
+  try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return null }
+}
+
+// owner/name of this repository: GITHUB_REPOSITORY in CI, the origin remote
+// by hand
+function repoSlug() {
+  if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY
+  const m = tryGit('remote', 'get-url', 'origin')?.trim().match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/)
+  return m ? m[1] : null
 }
 
 function signature(tag) {
@@ -96,15 +118,281 @@ function render(tag, out) {
   return []
 }
 
+// --- hubs --------------------------------------------------------------------
+
+// A stable release publishes to the OctoLab hubs through the octomation
+// actions cd.yml uses. A hub admits a publisher by an organization variable
+// PUB_<NAME> = "<name>=<owner>/<repo>" shared with it; the name is the
+// package's name in that hub: the input the action takes it from, or the
+// action's default, the repository name (hub-kit.mjs, CONTRACT.md §1).
+const HUB_ACTIONS = {
+  'octomation/skills-action': { hub: 'skills', input: 'tool' },
+  'octomation/brew-action': { hub: 'tap', input: 'name' },
+  'octomation/install-action': { hub: 'install', input: 'name' },
+  'octomation/vanity-action': { hub: 'vanity', input: 'name' },
+}
+const VANITY_HOST = 'go.octolab.org/'
+
+const readText = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null)
+
+// The steps of a workflow that use an action, with the inputs of their `with`:
+// a reading of the YAML by indentation, enough for the block and one-line flow
+// mappings cd.yml writes.
+function workflowSteps(text) {
+  const lines = text.split(/\r?\n/)
+  const depth = (l) => l.length - l.trimStart().length
+  const blank = (l) => /^\s*(#.*)?$/.test(l)
+  const scalar = (v) => v.replace(/\s+#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2')
+  const pair = (l) => l.match(/^\s*([\w.-]+):(?:\s+(.*))?$/)
+  const steps = []
+  lines.forEach((line, i) => {
+    const m = line.match(/^( *)- +(\S.*)$/)
+    if (!m) return
+    const col = line.length - m[2].length
+    const item = [' '.repeat(col) + m[2]]
+    for (let j = i + 1; j < lines.length && (blank(lines[j]) || depth(lines[j]) > m[1].length); j++) item.push(lines[j])
+    const keys = {}
+    item.forEach((l, k) => {
+      const kv = !blank(l) && depth(l) === col && pair(l)
+      if (!kv) return
+      if (kv[1] !== 'with') {
+        keys[kv[1]] = scalar(kv[2] ?? '')
+        return
+      }
+      const inputs = {}
+      const flow = scalar(kv[2] ?? '').match(/^\{(.*)\}$/)
+      if (flow) {
+        for (const p of flow[1].split(',').map((x) => pair(x)).filter(Boolean)) inputs[p[1]] = scalar(p[2] ?? '')
+      } else {
+        let inner = null
+        for (const l2 of item.slice(k + 1)) {
+          if (blank(l2)) continue
+          if (depth(l2) <= col) break
+          inner ??= depth(l2)
+          const p = depth(l2) === inner && pair(l2)
+          if (p) inputs[p[1]] = scalar(p[2] ?? '')
+        }
+      }
+      keys.with = inputs
+    })
+    if (keys.uses) steps.push({ line: i + 1, uses: keys.uses, with: keys.with ?? {} })
+  })
+  return steps
+}
+
+// The hubs cd.yml publishes to: [{ hub, repository, name, action, line }]. A
+// name the workflow computes (${{ … }}) is null: only the action knows it.
+// vanity-action skips a module outside go.octolab.org, so does this.
+function hubsOf({ cd = readText(CD), mod = readText('go.mod'), slug = repoSlug() } = {}) {
+  const fallback = slug?.split('/')[1] ?? null
+  const out = []
+  for (const step of workflowSteps(cd ?? '')) {
+    const [uses, ref] = step.uses.split('@')
+    const action = HUB_ACTIONS[uses]
+    if (!action) continue
+    const w = step.with
+    let name = w[action.input] || null
+    // brew-action: the Formula or Cask file GoReleaser wrote is <name>.rb
+    if (!name && action.hub === 'tap') name = Object.values(w).map((v) => v.match(/(?:^|\/)([^/]+)\.rb$/)?.[1]).find(Boolean) ?? null
+    if (!name && action.hub !== 'skills') name = fallback
+    if (name?.includes('${{')) name = null
+    const hub = { hub: action.hub, repository: w['catalog-repository'] || HUBS[action.hub], name, action: step.uses, line: step.line }
+    const module = mod?.match(/^module\s+(\S+)/m)?.[1]
+    if (action.hub === 'vanity' && module && !module.startsWith(VANITY_HOST)) hub.skip = `${module} is outside go.octolab.org: ${uses} publishes nothing`
+    if (!out.some((h) => h.hub === hub.hub && h.repository === hub.repository && h.name === hub.name)) out.push(hub)
+  }
+  return out
+}
+
+// A token that reads a hub: HUB_TOKEN_<HUB>, which the preflight of cd.yml
+// mints for every hub, or, outside GitHub Actions, the token of the local gh.
+function hubToken(hub) {
+  const env = process.env[`HUB_TOKEN_${hub.toUpperCase()}`]
+  if (env) return env
+  if (process.env.GITHUB_ACTIONS === 'true') return null
+  try { return gh('auth', 'token').trim() || null } catch { return null }
+}
+
+// The REST call hub-kit's admitted() makes: the parsed body, null on 404, an
+// error with the HTTP status on anything else: admitted() reports 401 and 403
+// as forbidden, the rest as unverified.
+function hubRest(token) {
+  const api = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '')
+  return async (method, path) => {
+    let res
+    try {
+      res = await fetch(`${api}${path}`, {
+        method,
+        signal: AbortSignal.timeout(15000),
+        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'release.mjs' },
+      })
+    } catch (e) {
+      throw new Error(`${method} ${path}: ${e.cause?.code || e.message}`)
+    }
+    if (res.status === 404) return null
+    if (!res.ok) throw Object.assign(new Error(`${method} ${path}: HTTP ${res.status}`), { status: res.status })
+    return res.json()
+  }
+}
+
+// The admission of every hub of cd.yml: each hub with its status (admitted,
+// refused, unverified, skipped), the variable and value it needs and a reason.
+async function hubAdmission(hubs = hubsOf(), slug = repoSlug()) {
+  const results = []
+  for (const h of hubs) {
+    const value = h.name && slug ? admission(h.name, slug) : null
+    const unverified = (reason) => results.push({ ...h, value, status: 'unverified', reason: `${h.repository}: ${reason}` })
+    if (h.skip) results.push({ ...h, value, status: 'skipped', reason: `${h.repository}: ${h.skip}` })
+    else if (!slug) unverified('cannot resolve this repository; set GITHUB_REPOSITORY or the origin remote')
+    else if (!h.name) unverified(`${CD}:${h.line} computes the name; ${h.action} checks it when it publishes`)
+    else {
+      const token = hubToken(h.hub)
+      if (!token) {
+        unverified(process.env.GITHUB_ACTIONS === 'true'
+          ? `no token: HUB_TOKEN_${h.hub.toUpperCase()} is empty in this step, the Releaser App credentials are not available to it`
+          : 'no token: gh is not logged in; run: gh auth login')
+      } else {
+        results.push({ ...h, value, ...(await admitted({ rest: hubRest(token), hub: h.repository, name: h.name, repository: slug })) })
+      }
+    }
+  }
+  return results
+}
+
+// An organization variable as the owner's gh reads it: { value }, null when it
+// does not exist, undefined when it cannot be read.
+function orgVariable(org, name) {
+  try {
+    return { value: JSON.parse(gh('api', `orgs/${org}/actions/variables/${name}`)).value }
+  } catch (e) {
+    return /HTTP 404|Not Found/.test(e.message) ? null : undefined
+  }
+}
+
+// The gh api calls that admit this repository where a hub refused it. The
+// variable PUB_<NAME> is read first with the owner's gh: absent, it is
+// created; holding this pair, it is only opened to the hubs; holding another
+// pair, a free name PUB_<NAME>__<OWNER> (then _2, _3…) takes its place, as
+// seed-publishers.mjs names it, and the foreign variable is left alone. Only
+// the value decides, so any free PUB_* name admits.
+function hubFix(results, read = orgVariable) {
+  const groups = new Map()
+  for (const r of results.filter((x) => x.status === 'refused')) {
+    const org = r.repository.split('/')[0]
+    const key = `${org} ${r.variable} ${r.value}`
+    if (!groups.has(key)) groups.set(key, { org, variable: r.variable, value: r.value, hubs: [] })
+    groups.get(key).hubs.push(r.repository)
+  }
+  const creates = []
+  const opens = []
+  for (const { org, variable, value, hubs } of groups.values()) {
+    const owner = value.split('=')[1].split('/')[0].toUpperCase().replace(/[^A-Z0-9]+/g, '_')
+    const holds = (v) => v.value.trim().toLowerCase() === value.toLowerCase()
+    let name = variable
+    let current = read(org, name)
+    for (let i = 1; current && !holds(current) && i < 10; i++) {
+      name = `${variable}__${owner}${i > 1 ? `_${i}` : ''}`
+      current = read(org, name)
+    }
+    if (!current) creates.push(`gh api -X POST orgs/${org}/actions/variables -f name=${name} -f value=${value} -f visibility=selected`)
+    for (const hub of hubs) opens.push(`gh api -X PUT orgs/${org}/actions/variables/${name}/repositories/$(gh api repos/${hub} -q .id)`)
+  }
+  return [...creates, ...opens]
+}
+
+// The manifest the actions read at the release tag: valid, with an icon and a
+// social preview the hubs accept. Without one the hubs show the package from
+// its artifacts alone, so that is only a warning.
+function cardCheck() {
+  const text = readText(MANIFEST_PATH)
+  if (text === null) return { errors: [], warnings: [`${MANIFEST_PATH}: no manifest; the hubs show the package from its artifacts alone`] }
+  let card
+  try {
+    card = JSON.parse(text)
+  } catch (e) {
+    return { errors: [`${MANIFEST_PATH}: not JSON: ${e.message}`], warnings: [] }
+  }
+  const errors = checkManifest(card)
+  const files = { icon: (path) => checkSvg(readFileSync(path, 'utf8')), og: (path) => checkPng(readFileSync(path)) }
+  for (const [key, check] of Object.entries(files)) {
+    const path = card[key]
+    if (typeof path !== 'string') continue
+    if (!existsSync(path)) errors.push(`${MANIFEST_PATH}: ${key} ${path} does not exist`)
+    else errors.push(...check(path).map((e) => `${path}: ${e}`))
+  }
+  return { errors, warnings: [] }
+}
+
+// release.mjs hubs: what every hub of cd.yml says, the card first. A refusal,
+// a token that cannot read the gate (forbidden: the App lacks Variables: read
+// or the token was minted with permission-* inputs) or a broken card fails; a
+// hub that cannot be asked (an outage, no token) is a warning, since its
+// action asks again before it writes. A prerelease tag (--tag vX.Y.Z-rcN, a
+// hyphen as in the job conditions of cd.yml) publishes to no hub, so there a
+// refusal and a forbidden read are warnings too. --fix prints only the calls.
+async function hubs(opts) {
+  const list = hubsOf()
+  const results = await hubAdmission(list)
+  if (opts.fix) {
+    const calls = hubFix(results)
+    if (calls.length) console.log(calls.join('\n'))
+    return 0
+  }
+  if (!list.length) {
+    console.log(`hubs: ${CD} publishes to no hub`)
+    return 0
+  }
+  const ci = process.env.GITHUB_ACTIONS === 'true'
+  const warn = (m) => console.error(ci ? `::warning title=Hubs::${m}` : `hubs: warning: ${m}`)
+  const error = (m) => console.error(ci ? `::error title=Hubs::${m}` : `hubs: ${m}`)
+  const card = cardCheck()
+  card.warnings.forEach(warn)
+  card.errors.forEach(error)
+  const prerelease = Boolean(opts.tag?.includes('-'))
+  for (const r of results) {
+    if (r.status === 'admitted') console.log(`hubs: ${r.repository} admits ${r.value} (${r.variable})`)
+    else if (r.status === 'skipped') console.log(`hubs: ${r.reason}`)
+    else if (['refused', 'forbidden'].includes(r.status) && !prerelease) error(r.reason)
+    else if (['refused', 'forbidden'].includes(r.status)) warn(`${r.reason} ${opts.tag} is a prerelease and publishes to no hub: fix it before the stable tag`)
+    else warn(`${r.reason}; ${r.action} checks the admission again before it writes`)
+  }
+  const refused = results.some((r) => r.status === 'refused')
+  const forbidden = results.some((r) => r.status === 'forbidden')
+  if (refused) console.error("hubs: node .github/scripts/release.mjs hubs --fix prints the calls; run them only with the owner's OK")
+  return ((refused || forbidden) && !prerelease) || card.errors.length ? 1 : 0
+}
+
+const USAGE = 'usage: release.mjs check|signature|render <tag> [--out <file>] | preflight | hubs [--tag <tag>] [--fix]'
+
+// The options of hubs: --tag <tag> and --fix; null on anything else.
+export function hubsArgs(argv) {
+  const opts = {}
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--fix') opts.fix = true
+    else if (argv[i] === '--tag' && argv[i + 1] && !argv[i + 1].startsWith('--')) opts.tag = argv[++i]
+    else return null
+  }
+  return opts
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [cmd, tag, ...rest] = process.argv.slice(2)
-  const out = rest[0] === '--out' ? rest[1] : undefined
-  const run = { check: () => check(tag), signature: () => signature(tag), preflight, render: () => render(tag, out) }[cmd]
-  if (!run || (cmd !== 'preflight' && !tag)) {
-    console.error('usage: release.mjs check|signature|render <tag> [--out <file>] | preflight')
-    process.exit(2)
+  if (cmd === 'hubs') {
+    const opts = hubsArgs(process.argv.slice(3))
+    if (!opts) {
+      console.error(USAGE)
+      process.exit(2)
+    }
+    process.exitCode = await hubs(opts)
+  } else {
+    const out = rest[0] === '--out' ? rest[1] : undefined
+    const run = { check: () => check(tag), signature: () => signature(tag), preflight, render: () => render(tag, out) }[cmd]
+    if (!run || (cmd !== 'preflight' && !tag)) {
+      console.error(USAGE)
+      process.exit(2)
+    }
+    const errors = run()
+    for (const e of errors) console.error(`release: ${e}`)
+    process.exitCode = errors.length ? 1 : 0
   }
-  const errors = run()
-  for (const e of errors) console.error(`release: ${e}`)
-  process.exitCode = errors.length ? 1 : 0
 }

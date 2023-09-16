@@ -18,8 +18,55 @@ permissions:
   contents: read
 
 jobs:
+  # the tap token never shares a job with cargo and GoReleaser: this job mints
+  # it, which proves the App is installed on the tap, and reads the gate; the
+  # release waits for it
+  preflight:
+    name: Checking the hubs
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Check release secrets
+        id: preflight
+        env:
+          OCTOLAB_RELEASER_CLIENT_ID: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          OCTOLAB_RELEASER_KEY: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+        run: node .github/scripts/release.mjs preflight
+      # a tap token before anything is built: minting fails if the App is not
+      # installed on the tap. No permission-* input: the token keeps the App's
+      # Contents: write and Variables: read, and only reads the gate here; the
+      # brew job mints its own
+      - name: Check the App on the tap
+        if: steps.preflight.outputs.tap-name != ''
+        id: tap
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+          owner: ${{ steps.preflight.outputs.tap-owner }}
+          repositories: ${{ steps.preflight.outputs.tap-name }}
+      # the tap admits this repository through the organization variable
+      # PUB_HARNESS, and .github/card.json is valid; a refusal names the
+      # variable and the calls that open it, see "A hub refused the
+      # publication" in AGENTS.md, and a token that cannot read the gate (the
+      # App without Variables: read) fails too. A tap that cannot be asked is
+      # a warning: brew-action asks again before it writes
+      - name: Check the hub admission
+        env:
+          HUB_TOKEN_TAP: ${{ steps.tap.outputs.token }}
+        run: node .github/scripts/release.mjs hubs --tag "${GITHUB_REF_NAME}"
+
   release:
     name: Releasing
+    needs: [ preflight ]
+    # a dispatch skips the preflight and builds a snapshot
+    if: ${{ !failure() && !cancelled() }}
     # the binaries are for macOS: build them on a Mac with plain cargo
     runs-on: macos-26
     permissions:
@@ -42,23 +89,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/release.mjs signature "${GITHUB_REF_NAME}"
-      - name: Check release secrets
-        if: startsWith(github.ref, 'refs/tags/v')
-        id: preflight
-        env:
-          OCTOLAB_RELEASER_CLIENT_ID: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
-          OCTOLAB_RELEASER_KEY: ${{ secrets.OCTOLAB_RELEASER_KEY }}
-        run: node .github/scripts/release.mjs preflight
-      - name: Mint the tap token
-        if: startsWith(github.ref, 'refs/tags/v')
-        id: tap
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
-          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
-          owner: ${{ steps.preflight.outputs.tap-owner }}
-          repositories: ${{ steps.preflight.outputs.tap-name }}
-          permission-contents: write
       - name: Render the release note
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -77,24 +107,68 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
-          node --test .github/scripts/release.test.mjs .github/scripts/goreleaser-check.test.mjs .github/scripts/workflows.test.mjs
+          node --test .github/scripts/release.test.mjs .github/scripts/goreleaser-check.test.mjs .github/scripts/workflows.test.mjs .github/scripts/hub-kit.test.mjs .github/scripts/card.test.mjs
       - name: Publish the release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ steps.tap.outputs.token }}
         with:
           distribution: goreleaser
           version: v2.20.3
           args: ${{ startsWith(github.ref, 'refs/tags/v') && format('release --clean {0}', env.RELEASE_NOTES) || 'release --snapshot --clean --skip=publish' }}
+      # brews.skip_upload leaves the Formula in dist/homebrew; the brew job
+      # publishes it, and a rerun of that job reads it from this run
+      - name: Keep the Formula for the brew job
+        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew
+          path: dist/homebrew
+          if-no-files-found: error
+          retention-days: 30
       - name: Check the built binary
         run: |
           bin="$(find dist -type f -name harness -path '*aarch64*' | head -1)"
           "${bin}" --version
 
+  # a job of its own: if publishing fails after the release is out, rerun
+  # only this job, GoReleaser does not run again; the tap keeps stable
+  # releases only
+  brew:
+    name: Publishing the Formula
+    needs: [ release ]
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      # no permission-* input: brew-action reads the gate with this token
+      # (Variables: read) before it writes (Contents: write)
+      - name: Mint the tap token
+        id: tap
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+          owner: octolab
+          repositories: homebrew-tap
+      - name: Download the Formula
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: homebrew
+          path: dist/homebrew
+      # checks the gate, writes the Formula and catalog/harness/ in one
+      # commit signed as the App and tags it harness--vX.Y.Z
+      - name: Publish the Formula to the tap
+        uses: octomation/brew-action@ac33e2ed04d84d0d97bb5014752a2c50ad7d156d # v0.1.0
+        with:
+          token: ${{ steps.tap.outputs.token }}
+          formula: dist/homebrew/Formula/harness.rb
+
   notify:
     name: Notifying
-    needs: [ release ]
+    needs: [ preflight, release, brew ]
     runs-on: ubuntu-24.04
     if: ${{ !cancelled() }}
 

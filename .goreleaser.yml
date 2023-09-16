@@ -28,17 +28,17 @@ archives:
 brews:
   - name: harness
     ids: [harness]
-    skip_upload: auto
-    commit_author:
-      use_github_app_token: true
+    # GoReleaser only writes dist/homebrew/Formula/harness.rb: the brew job
+    # of cd.yml publishes it with octomation/brew-action
+    skip_upload: true
     description: Mark Claude Code and Codex sessions with a verdict and keep them as notes.
     license: MIT
     directory: Formula
     homepage: https://harness.octolab.org/
+    # GoReleaser renders no Formula without the repository; nothing is pushed
     repository:
       owner: octolab
       name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     install: |
       bin.install "harness"
       prefix.install_metafiles

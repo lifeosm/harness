@@ -30,12 +30,21 @@ jobs:
           OCTOLAB_RELEASER_CLIENT_ID: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
           OCTOLAB_RELEASER_KEY: ${{ secrets.OCTOLAB_RELEASER_KEY }}
         run: node .github/scripts/release.mjs preflight
-      # proves the App can write to the tap, the only place it publishes to
+      # proves the App is installed on the tap, the only place it publishes
+      # to; no permission-* input, so the token keeps the App's Variables:
+      # read for the next step
       - name: Mint the tap token
+        id: tap
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
           private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
           owner: ${{ steps.preflight.outputs.tap-owner }}
           repositories: ${{ steps.preflight.outputs.tap-name }}
-          permission-contents: write
+      # the gate of the tap, read with that token, as cd does before it
+      # publishes: a variable closed since the last release, or an App
+      # without Variables: read, shows here
+      - name: Check the hub admission
+        env:
+          HUB_TOKEN_TAP: ${{ steps.tap.outputs.token }}
+        run: node .github/scripts/release.mjs hubs
