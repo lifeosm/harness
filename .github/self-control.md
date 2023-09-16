@@ -56,13 +56,6 @@ is proven or moved into an issue.
   also what [HRNS-24](issues/HRNS-24.md) left to a real terminal. What fails becomes an issue, and a
   fix of shipped behaviour goes into the next patch.
 
-- [ ] **On 2026-12-07 after 06:00 UTC**: a scheduled run of `doctor.yml` is
-  green (`gh run list -w doctor.yml -L 3`). None had fired by 10:27 UTC on
-  2026-11-30, the first Monday it was due; a dispatch the same day was green
-  (run 46395546626), so the App and its secrets can write to the tap, and
-  only the schedule is unproven. If none fires again, find out why GitHub
-  skips it, or file an issue.
-
 ## Decisions waiting
 
 - [ ] **Before planning v0.3.0**: review the visual report "harness v0.2.0:
