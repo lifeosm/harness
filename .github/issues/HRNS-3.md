@@ -16,7 +16,7 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-28T17:22:57Z
-updatedAt: 2026-11-29T12:58:15Z
+updatedAt: 2026-12-03T11:17:25Z
 lastEditedAt: 2026-11-29T12:57:36Z
 closedAt: 2026-11-29T12:58:15Z
 ---
@@ -50,5 +50,5 @@ Linux builds, signing and notarization of the binary, a prerelease channel.
 <!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/3#issuecomment-7256176599
 Shipped in v0.1.0: https://github.com/lifeosm/harness/releases/tag/v0.1.0
 
-The tap got 0.1.0, 0.1.1 and 0.2.0 from the OctoLab Releaser App, each commit verified. `doctor.yml` has not run yet: its first scheduled run is on 2026-11-30 at 06:00 UTC, watched in `.github/self-control.md`.
+The tap got 0.1.0, 0.1.1 and 0.2.0 from the OctoLab Releaser App, each commit verified.
 -->

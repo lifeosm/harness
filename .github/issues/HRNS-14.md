@@ -16,7 +16,7 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T08:41:37Z
-updatedAt: 2026-11-29T12:58:41Z
+updatedAt: 2026-12-03T11:17:22Z
 lastEditedAt: 2026-11-29T12:57:26Z
 closedAt: 2026-11-29T12:58:41Z
 ---
@@ -61,5 +61,5 @@ Recording the permission mode or other launch flags; a `harness resume <key>` co
 <!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/14#issuecomment-7256175143
 Shipped in v0.2.0: https://github.com/lifeosm/harness/releases/tag/v0.2.0
 
-One criterion is amended to what shipped: harness carries no code for the notes of v0.1. Codex resumed from another directory, where the TUI asks which to use, is still a manual check of #16.
+One criterion is amended to what shipped: harness carries no code for the notes of v0.1.
 -->

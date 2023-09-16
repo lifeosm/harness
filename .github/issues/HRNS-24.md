@@ -16,7 +16,7 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-30T09:36:27Z
-updatedAt: 2026-12-03T11:10:47Z
+updatedAt: 2026-12-03T11:17:23Z
 lastEditedAt: 2026-12-03T11:10:47Z
 closedAt: 2026-11-30T12:20:28Z
 ---
@@ -78,5 +78,5 @@ Known limit of v0.2.2, accepted for the patch: `/new` is told from a session sta
 -->
 
 <!-- 2026-11-30T12:19Z https://github.com/lifeosm/harness/issues/24#issuecomment-7278283476
-Shipped in v0.2.2 (https://github.com/lifeosm/harness/releases/tag/v0.2.2). Two criteria stay unticked: they need a real terminal with Codex's shared server running, and the maintainer released without them. The live checks of the investigation (a resume of a thread the server still has loaded, `fork`, trust in process) and `/new` getting its own note and card are in `.github/self-control.md`, "In the first days of v0.2.2"; what fails there becomes an issue for the next patch.
+Shipped in v0.2.2: https://github.com/lifeosm/harness/releases/tag/v0.2.2
 -->

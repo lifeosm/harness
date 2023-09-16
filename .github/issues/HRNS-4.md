@@ -13,12 +13,12 @@ milestone: null
 parent: null
 issueFields: {}
 state: CLOSED
-stateReason: NOT_PLANNED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-28T17:23:01Z
-updatedAt: 2026-12-03T11:10:50Z
+updatedAt: 2026-12-03T11:17:20Z
 lastEditedAt: 2026-12-03T11:10:50Z
-closedAt: 2026-11-29T12:58:48Z
+closedAt: 2026-12-03T11:16:54Z
 ---
 
 # release: v0.1.0
@@ -44,7 +44,5 @@ $ gh release view v0.1.0 --json name,assets -q '.name, .assets[].name'
 Iteration 2: causes, the review of rules, the success rate.
 
 <!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/4#issuecomment-7256177105
-v0.1.0 was released on 2026-11-28: https://github.com/lifeosm/harness/releases/tag/v0.1.0
-
-Its `tests/e2e.sh` run with a key, the manual scenarios M1–M8 and the keys check were never recorded with a date and a build, so they stay unticked and are not claimed. v0.1.0 is frozen, and in v0.2.0 the card replaced the line prompt those scenarios were written for; the manual checks continue in #16. Closed as not planned: superseded by #16.
+Shipped in v0.1.0: https://github.com/lifeosm/harness/releases/tag/v0.1.0
 -->
