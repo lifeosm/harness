@@ -40,8 +40,7 @@ is proven or moved into an issue.
   second note and card, also after `resume`; two launches in one folder
   beside a plain `codex`, which stays unrecorded; `resume` of a throwaway
   thread the server still has loaded shows it read-only with its history
-  intact, and resumes it writable once the server lets it go; `o` opens the
-  note in its app. What fails becomes an issue, and a fix of shipped
+  intact, and resumes it writable once the server lets it go. What fails becomes an issue, and a fix of shipped
   behaviour goes into the next patch.
 
 ## Decisions waiting
