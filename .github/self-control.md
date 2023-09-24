@@ -7,54 +7,42 @@ is proven or moved into an issue.
 
 ## Watch
 
-- [ ] **On the released build, in a real terminal: the scenarios of v0.2.0**,
-  moved here on 2026-12-03 from [HRNS-16](issues/HRNS-16.md),
-  [HRNS-8](issues/HRNS-8.md) and [HRNS-9](issues/HRNS-9.md), which closed
-  with the release. Record each here with the date and the build when it
-  passes; what fails becomes an issue.
-  - M1: success and failure in the card; Esc and Ctrl-C leave the note as it
-    was; the card in Terminal.app, iTerm2 and tmux, on a light and a dark
-    theme, with Cyrillic and emoji in the title and the reason.
-  - M2: the summary is watched to the end; Esc detaches; a closed terminal
-    does not stop it.
-  - M3: a missing key and a broken prompt fail visibly with a retry command.
-  - M4: `/rename` in Claude Code and in Codex gives the title; a title typed
-    in the note survives.
-  - M5: a v0.1 note adapted by hand reads as a v0.2 note; hand-edited
-    sections survive a new summary.
-  - M6: `NO_COLOR`, `TERM=dumb`, a narrow terminal and `motion = false`.
-  - M7: a Russian template gives Russian headings and the prompt records
-    them.
+- [ ] **On the released build, in a real terminal: what an emulator cannot
+  show**, left from [HRNS-16](issues/HRNS-16.md), [HRNS-8](issues/HRNS-8.md),
+  [HRNS-9](issues/HRNS-9.md) and v0.2.1. What fails becomes an issue.
+  - The card in Terminal.app, iTerm2 and tmux, on a light and a dark theme,
+    with Cyrillic and emoji in the title; `kill -TERM` of harness during the
+    card and during the watch leaves each of them usable.
+  - `harness init` on the real config reads as ask, result and next blocks
+    on a light and a dark theme; `harness hooks install` then `/hooks` in
+    Codex asks nothing (the hooks did not move).
+  - A missing key and a broken prompt fail visibly with a retry command.
+  - `/rename` in the real Claude Code and Codex gives the title; a title
+    typed in the note survives.
+  - A v0.1 note adapted by hand reads as a v0.2 note; hand-edited sections
+    survive a new summary.
+  - A Russian template gives Russian headings and the prompt records them.
   - `codex resume` from another directory (the TUI asks which to use).
 
-- [ ] **Left from v0.1.0** ([HRNS-4](issues/HRNS-4.md)), moved here on
-  2026-12-03, the scenarios v0.2.0 does not cover: Codex before the hooks are
-  trusted warns and writes nothing; `/clear` in Claude Code gives two notes
-  and two questions; `/resume` inside Claude Code asks about that session
-  with its result as the default, and Enter changes nothing; Ctrl-C
-  interrupts the agent, not harness, and Ctrl-C at the question leaves the
-  note `wip`; `-c`, `codex resume --last` and the bypass flags work as
-  without harness; a terminal closed mid-session leaves a `wip` note that
-  `harness wip` lists and `harness mark` marks. What fails becomes an issue.
+- [ ] **Left from v0.1.0** ([HRNS-4](issues/HRNS-4.md)), with the real
+  agents: `/clear` in Claude Code gives two notes and two questions;
+  `/resume` inside Claude Code asks about that session with its result as
+  the default, and Enter changes nothing; Ctrl-C interrupts the agent, not
+  harness, and Ctrl-C at the question leaves the note `wip`; `-c` and
+  `codex resume --last` work as without harness; a terminal closed
+  mid-session leaves a `wip` note that `harness wip` lists and `harness mark`
+  marks. What fails becomes an issue.
 
-- [ ] **In the first days of v0.2.2**, after the tag (the maintainer released
-  it without them), on the released build, in a real terminal. Left from v0.2.1: `harness init` on the real config reads as
-  ask, result and next blocks on a light and a dark theme; `harness hooks
-  install` then `/hooks` in Codex asks nothing (the hooks did not move);
-  `kill -TERM` of harness during the card and during the watch leaves the
-  terminal usable in Terminal.app, iTerm2 and tmux. New in v0.2.2
-  ([HRNS-24](issues/HRNS-24.md), [HRNS-22](issues/HRNS-22.md),
-  [HRNS-23](issues/HRNS-23.md)): with Codex's shared server running,
-  `harness with codex` and `harness with codex resume <id>` get a note on the
-  first turn and a card after exit; so does `harness with codex fork --last`;
-  `/new` gets a second note and card, also after `resume`; two launches in
-  one folder beside a plain `codex`, which stays unrecorded; `resume` of a
-  throwaway thread the server still has loaded shows it read-only with its
-  history intact, and resumes it writable once the server lets it go; `[codex]
-  shared_server = true` adds nothing and the line names the key; `--yolo` for
-  each agent; `o` opens the note in its app. These runs with the server are
-  also what [HRNS-24](issues/HRNS-24.md) left to a real terminal. What fails becomes an issue, and a
-  fix of shipped behaviour goes into the next patch.
+- [ ] **With Codex's shared server running**, on the released build
+  ([HRNS-24](issues/HRNS-24.md), [HRNS-22](issues/HRNS-22.md)): `harness with
+  codex` and `harness with codex resume <id>` get a note on the first turn and
+  a card after exit; so does `harness with codex fork --last`; `/new` gets a
+  second note and card, also after `resume`; two launches in one folder
+  beside a plain `codex`, which stays unrecorded; `resume` of a throwaway
+  thread the server still has loaded shows it read-only with its history
+  intact, and resumes it writable once the server lets it go; `o` opens the
+  note in its app. What fails becomes an issue, and a fix of shipped
+  behaviour goes into the next patch.
 
 ## Decisions waiting
 
