@@ -166,9 +166,42 @@ jobs:
           token: ${{ steps.tap.outputs.token }}
           formula: dist/homebrew/Formula/harness.rb
 
+  # announces a stable release on kamil.samigullin.info: the action reads the
+  # note, the picture and the repository card through the API at the tag's
+  # commit, so no checkout. A job of its own that does not wait for the tap;
+  # gh run rerun <run-id> --failed reruns the failed ones, and both actions
+  # write nothing twice
+  changelog:
+    name: Announcing the release
+    needs: [ release ]
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      # no permission-* inputs: the token keeps the App's Variables: read,
+      # which the gate needs to read PUB_CHANGELOG
+      - name: Mint the changelog token
+        id: changelog
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+          owner: octopot
+          repositories: kamil.samigullin.info
+      - name: Announce the release
+        uses: octomation/changelog-action@4f8399a43cc6147a7ac1a1017f378b66cce0b7f0 # v0.1.0
+        with:
+          token: ${{ steps.changelog.outputs.token }}
+          catalog-repository: octopot/kamil.samigullin.info
+          kind: cli
+          note: docs/changelog/{tag}.md
+          notes-url: https://harness.octolab.org/changelog/{tag}/
+
   notify:
     name: Notifying
-    needs: [ preflight, release, brew ]
+    needs: [ preflight, release, brew, changelog ]
     runs-on: ubuntu-24.04
     if: ${{ !cancelled() }}
 

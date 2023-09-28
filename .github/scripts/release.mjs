@@ -58,6 +58,85 @@ export function check(tag, read = (p) => (existsSync(p) ? readFileSync(p, 'utf8'
   const note = read(notes)
   if (note === null) errors.push(`${notes}: the release note is missing`)
   else if (!parseNote(note).title) errors.push(`${notes}: the note has no title in its frontmatter`)
+  else errors.push(...announcement(note, tag).map((e) => `${notes}: ${e}`))
+  return errors
+}
+
+// The rules octomation/changelog-action (scripts/note.mjs at v0.1.0) holds
+// the note to when the changelog job of cd.yml announces the release; a note
+// that breaks them is refused after the release is out, so check them here,
+// before the tag. The parsing follows the action: the front matter's title
+// and description are plain one-line values (no block scalar, null, YAML
+// indicator, broken quote or control character, the last key wins); the
+// first # heading outside fenced code is the title; the slogan after the
+// dash, whitespace collapsed and one closing period dropped, has at most 48
+// code points; the description, collapsed, at most 400. harness asks more
+// than the action: the title and the description are required, and the dash
+// is " — ".
+export const SLOGAN_MAX = 48
+export const DESCRIPTION_MAX = 400
+
+const oneLine = (s) => s.replace(/\s+/g, ' ').trim()
+
+function frontMatter(src) {
+  const m = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(src)
+  if (!m) return null
+  const fields = {}
+  const errors = []
+  for (const line of m[1].split('\n')) {
+    const kv = /^([A-Za-z_][\w.-]*):(?:\s+(.*))?$/.exec(line)
+    if (!kv || !['title', 'description'].includes(kv[1])) continue
+    let value = (kv[2] ?? '').trim()
+    delete fields[kv[1]]
+    if (/^[>|[{&*!]/.test(value) || /^(null|~)$/i.test(value) || (value.startsWith("'") && !/^'.*'$/.test(value))) {
+      errors.push(`${kv[1]} must be a plain one-line value, not ${value}`)
+      continue
+    }
+    if (value.startsWith('"')) {
+      try { value = JSON.parse(value) } catch { errors.push(`${kv[1]} is not a valid double-quoted string`); continue }
+      if (typeof value !== 'string') { errors.push(`${kv[1]} is not a string`); continue }
+    } else if (/^'.*'$/.test(value)) value = value.slice(1, -1).replace(/''/g, "'")
+    if (/[\p{Cc}\u2028\u2029]/u.test(value.replace(/[\t\n]/g, ' '))) { errors.push(`${kv[1]} holds a control character`); continue }
+    fields[kv[1]] = value
+  }
+  return { fields, errors, body: src.slice(m[0].length) }
+}
+
+// the first level-one heading outside fenced code
+function heading(body) {
+  let fence = null
+  for (const line of body.split('\n')) {
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = null
+      continue
+    }
+    if (f) { fence = f[1]; continue }
+    const m = /^#\s+(.+?)(?:\s+#+)?\s*$/.exec(line)
+    if (m) return m[1]
+  }
+  return null
+}
+
+export function announcement(text, tag) {
+  const fm = frontMatter(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'))
+  if (!fm) return ['no frontmatter']
+  const { fields, body } = fm
+  const errors = [...fm.errors]
+  const h1 = heading(body)
+  const prefix = `${tag} — `
+  if (h1 === null) errors.push(`no # heading; the note starts with "# ${prefix}Slogan."`)
+  else if (!h1.startsWith(prefix)) errors.push(`the # heading "${h1}" does not start with "${prefix}"`)
+  else {
+    const slogan = [...oneLine(h1.slice(prefix.length)).replace(/([^.])\.$/, '$1')]
+    if (!slogan.length) errors.push(`the # heading has no slogan after "${prefix.trim()}"`)
+    if (slogan.length > SLOGAN_MAX) errors.push(`the slogan has ${slogan.length} characters, at most ${SLOGAN_MAX}`)
+  }
+  if (fields.title === undefined) { if (!fm.errors.some((e) => e.startsWith('title'))) errors.push('the note has no title in its frontmatter') }
+  else if (h1 !== null && fields.title !== h1) errors.push(`the title "${fields.title}" is not the # heading "${h1}"`)
+  const description = fields.description === undefined ? '' : oneLine(fields.description)
+  if (!description) { if (!fm.errors.some((e) => e.startsWith('description'))) errors.push('the note has no description in its frontmatter') }
+  else if ([...description].length > DESCRIPTION_MAX) errors.push(`the description has ${[...description].length} characters, at most ${DESCRIPTION_MAX}`)
   return errors
 }
 

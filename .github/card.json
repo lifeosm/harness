@@ -8,7 +8,7 @@
   "kind": "tool",
   "status": "active",
   "icon": "docs/public/icon.svg",
-  "og": "docs/public/og.png",
+  "og": "docs/public/thumb.png",
   "hubs": {
     "tap": {}
   }

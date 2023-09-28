@@ -36,7 +36,7 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `components/loop.jsx` | The five stages of the loop |
 | `components/terminal.jsx` | The typed command line of v0.2.2 on made-up sessions |
 | `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
-| `public/og.png` | The social preview, rendered from `scripts/og.html` |
+| `public/thumb.png` | The social preview and the picture of the release announcement, rendered from `scripts/thumb.html` |
 
 Keep the page honest: v0.2.2 marks sessions and keeps notes, nothing more.
 Describe the rest as planned, keep the CLI sample on made-up sessions, and
@@ -49,13 +49,14 @@ it so for anything new.
 
 ## Social preview
 
-`public/og.png`, 1200×630, is rendered from `scripts/og.html` with headless
-Chrome. playwright-core is not a dependency of the site:
+`public/thumb.png`, 1200×630, is the og:image of every page and the picture
+the `changelog` job of `cd.yml` announces a release with. It is rendered from
+`scripts/thumb.html` with headless Chrome. playwright-core is not a dependency of the site:
 
 ```sh
 PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core/index.mjs \
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-node docs/scripts/og.mjs
+node docs/scripts/thumb.mjs
 ```
 
 ## First deployment

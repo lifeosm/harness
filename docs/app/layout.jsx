@@ -21,9 +21,9 @@ export const metadata = {
     url: siteUrl,
     siteName: 'harness.octolab.org',
     type: 'website',
-    images: [{ url: `${siteUrl}og.png`, width: 1200, height: 630, alt: 'harness — agents that learn from your real work' }],
+    images: [{ url: `${siteUrl}thumb.png`, width: 1200, height: 630, alt: 'harness — agents that learn from your real work' }],
   },
-  twitter: { card: 'summary_large_image', title, description, images: [`${siteUrl}og.png`] },
+  twitter: { card: 'summary_large_image', title, description, images: [`${siteUrl}thumb.png`] },
 }
 
 export const viewport = { themeColor: '#04020c', colorScheme: 'dark' }

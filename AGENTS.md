@@ -58,7 +58,8 @@ octomation/brew-action, together with `catalog/harness/`, what
 signed as the OctoLab Releaser App. A dispatch of `cd.yml` builds a snapshot
 and publishes nothing; `doctor.yml` checks weekly that the App is installed
 on the tap and that the tap admits harness. The App has the repository
-permissions Contents: Read and write and Variables: Read-only on the tap;
+permissions Contents: Read and write and Variables: Read-only on the tap
+and on octopot/kamil.samigullin.info, where the `changelog` job writes;
 its `OCTOLAB_RELEASER_CLIENT_ID` and `OCTOLAB_RELEASER_KEY` are secrets of
 the lifeosm organization.
 
@@ -91,6 +92,16 @@ the lifeosm organization.
   Formula the release job kept as the run's `homebrew` artifact and never
   runs GoReleaser again; the artifact lives 30 days.
 - A published release is frozen; a missed fix ships in the next patch.
+- The `changelog` job of `cd` announces a stable release on
+  kamil.samigullin.info with octomation/changelog-action: the title and
+  description of the note and `docs/public/thumb.png` become a record in
+  octopot/kamil.samigullin.info, which `PUB_CHANGELOG` of octopot admits.
+  `release.mjs check` holds the note to the action's rules: the first `#`
+  heading equals the title, the slogan has at most 48 characters, the
+  description is one line of at most 400. The job does not wait for `brew`;
+  if it failed, fix the cause its message names (see
+  <https://changelog-action.octolab.org/troubleshooting/>) and run
+  `gh run rerun <run-id> --failed`. A published record is frozen.
 - [.github/self-control.md](.github/self-control.md) holds the checks a
   release leaves open: when to look, what proves it, what to do if it
   fails. An item goes once proven or filed as an issue; the file is public.
