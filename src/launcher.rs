@@ -262,6 +262,8 @@ fn after(
     let mut marked = Vec::new();
     let several = roots.len() > 1;
     let mut cancelled = false;
+    // Sessions whose user's tag the verdict replaces, as asked in the card.
+    let mut replace: Vec<String> = Vec::new();
     // Keys pressed for the agent are not answers; flushed only when a
     // question follows, so a command typed ahead for the shell survives.
     if ask && roots.iter().any(|k| store::note_path(&cfg, k).exists()) {
@@ -274,7 +276,11 @@ fn after(
         let facts = facts(&cfg, key, (!several).then_some(ran));
         let answer = if card::fits() {
             match card::ask(facts.clone()) {
-                Ok(card::Outcome::Save { result, why }) => Ok(Some((result, why))),
+                Ok(card::Outcome::Save {
+                    result,
+                    why,
+                    replace_tag,
+                }) => Ok(Some((result, why, replace_tag))),
                 Ok(card::Outcome::Skip) => Ok(None),
                 Ok(card::Outcome::Cancel) => {
                     cancelled = true;
@@ -283,14 +289,14 @@ fn after(
                 Err(f) => {
                     state::log(&format!("card: {:#}; asking by line", f.error));
                     termios.restore();
-                    ask_result(&cfg, key, Some(&f.focus), f.why.as_deref())
+                    ask_result(&cfg, key, Some(&f.focus), f.why.as_deref()).map(|a| a.map(|(r, w)| (r, w, false)))
                 }
             }
         } else {
-            ask_result(&cfg, key, None, None)
+            ask_result(&cfg, key, None, None).map(|a| a.map(|(r, w)| (r, w, false)))
         };
         match answer {
-            Ok(Some((result, why))) => {
+            Ok(Some((result, why, replace_tag))) => {
                 // An error on one session leaves the others to be summarized.
                 let saved = signals::saving(|| store::mark_if_changed(&cfg, key, &result, why.as_deref()));
                 let changed = match saved {
@@ -300,6 +306,10 @@ fn after(
                         continue;
                     }
                 };
+                // Consent to replace the user's tag holds only for a saved verdict.
+                if replace_tag {
+                    replace.push(key.clone());
+                }
                 if changed && result != "wip" {
                     marked.push(key.clone());
                 } else if !changed {
@@ -342,6 +352,13 @@ fn after(
         }
     }
     termios.restore();
+    // The tag follows the note, whatever the card did; silent, one line
+    // appended at most, and never while a Claude holds the session. Before
+    // the summaries start: the worker compares the transcript's size, and a
+    // tag appended after it would make a finished summary look behind.
+    for key in roots.iter().filter(|k| store::note_path(&cfg, k).exists()) {
+        crate::tag::sync_quietly(&cfg, key, replace.contains(key));
+    }
     // The summaries of the verdicts saved start even when a signal asked
     // harness to stop; then nothing more is shown.
     if marked.is_empty() || signals::asked_to_stop() {
@@ -423,6 +440,7 @@ fn facts(cfg: &Config, key: &str, ran: Option<std::time::Duration>) -> card::Fac
             .as_ref()
             .and_then(|n| n.data())
             .and_then(|d| d["why"].as_str().map(String::from)),
+        users_tag: crate::tag::users_tag(cfg, key),
     }
 }
 

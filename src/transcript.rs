@@ -1,4 +1,5 @@
-//! Reading transcripts of Claude Code and Codex. harness never writes them.
+//! Reading transcripts of Claude Code and Codex. harness never rewrites them;
+//! the one record it may append, the session tag, is `tag.rs`.
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;

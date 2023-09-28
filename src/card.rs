@@ -42,6 +42,9 @@ pub struct Facts {
     pub current: String,
     /// The reason the note has now.
     pub why: Option<String>,
+    /// A tag of Claude Code that the user set, not harness: the card
+    /// offers to replace it with the verdict.
+    pub users_tag: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +52,8 @@ pub enum Outcome {
     Save {
         result: String,
         why: Option<String>,
+        /// The verdict replaces the user's tag.
+        replace_tag: bool,
     },
     /// Esc at the result: this note stays as it is.
     Skip,
@@ -68,6 +73,8 @@ pub struct Card {
     pub focus: usize,
     pub stage: Stage,
     pub why: LineEdit,
+    /// `t` turned on: the verdict replaces the user's tag.
+    pub replace_tag: bool,
     pub outcome: Option<Outcome>,
 }
 
@@ -85,6 +92,7 @@ impl Card {
             focus,
             stage: Stage::Choose,
             why,
+            replace_tag: false,
             outcome: None,
         }
     }
@@ -110,14 +118,19 @@ impl Card {
                 KeyCode::Left | KeyCode::Up | KeyCode::BackTab => self.focus = (self.focus + 2) % 3,
                 KeyCode::Right | KeyCode::Down | KeyCode::Tab => self.focus = (self.focus + 1) % 3,
                 KeyCode::Char(c) if !ctrl => {
-                    // The same keys under a Russian layout: ы, а, ц.
+                    // The same keys under a Russian layout: ы, а, ц, е.
                     let c = match c.to_lowercase().next().unwrap_or(c) {
                         'ы' => 's',
                         'а' => 'f',
                         'ц' => 'w',
+                        'е' => 't',
                         c => c,
                     };
-                    if let Some(i) = RESULTS.iter().position(|r| r.starts_with(c.to_ascii_lowercase())) {
+                    if c == 't' {
+                        if self.facts.users_tag.is_some() {
+                            self.replace_tag = !self.replace_tag;
+                        }
+                    } else if let Some(i) = RESULTS.iter().position(|r| r.starts_with(c.to_ascii_lowercase())) {
                         self.focus = i;
                     }
                 }
@@ -126,7 +139,11 @@ impl Card {
                     if result == "failure" {
                         self.stage = Stage::Why;
                     } else {
-                        self.outcome = Some(Outcome::Save { result, why: None });
+                        self.outcome = Some(Outcome::Save {
+                            result,
+                            why: None,
+                            replace_tag: self.replace_tag,
+                        });
                     }
                 }
                 KeyCode::Esc => self.outcome = Some(Outcome::Skip),
@@ -140,6 +157,7 @@ impl Card {
                     self.outcome = Some(Outcome::Save {
                         result: "failure".into(),
                         why,
+                        replace_tag: self.replace_tag,
                     });
                 }
                 KeyCode::Esc => self.stage = Stage::Choose,
@@ -258,6 +276,16 @@ impl Card {
                 "The summary is written next; Esc there lets it go on."
             };
             lines.push(dim_line(next));
+            if let Some(tag) = &fx.users_tag {
+                let tag = ui::clean(tag);
+                // The key first: a long tag is cut, never the key.
+                let line = if self.replace_tag {
+                    format!("t: undo; the verdict replaces your tag #{tag}.")
+                } else {
+                    format!("t: replace your tag #{tag} with the verdict.")
+                };
+                lines.push(dim_line(&ui::fit(&line, width)));
+            }
         }
         let text_area = Rect {
             x: inner.x + 2,
@@ -600,6 +628,7 @@ mod tests {
             ran: Some(Duration::from_secs(54 * 60)),
             current: "wip".into(),
             why: None,
+            users_tag: None,
         }
     }
 
@@ -640,7 +669,8 @@ mod tests {
             c.outcome,
             Some(Outcome::Save {
                 result: "wip".into(),
-                why: None
+                why: None,
+                replace_tag: false
             })
         );
         let mut c = Card::new(facts());
@@ -650,7 +680,8 @@ mod tests {
             c.outcome,
             Some(Outcome::Save {
                 result: "success".into(),
-                why: None
+                why: None,
+                replace_tag: false
             })
         );
         let mut c = Card::new(Facts {
@@ -688,7 +719,8 @@ mod tests {
             c.outcome,
             Some(Outcome::Save {
                 result: "failure".into(),
-                why: Some("tests were not run".into())
+                why: Some("tests were not run".into()),
+                replace_tag: false
             })
         );
     }
@@ -703,6 +735,41 @@ mod tests {
         c.update(key(KeyCode::Enter));
         c.update(Msg::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
         assert_eq!(c.outcome, Some(Outcome::Cancel));
+    }
+
+    #[test]
+    fn t_offers_to_replace_the_users_tag() {
+        ui::plain_for_tests();
+        let mut c = Card::new(facts());
+        c.update(key(KeyCode::Char('t')));
+        assert!(!c.replace_tag, "no tag of the user's: t does nothing");
+        let mut c = Card::new(Facts {
+            users_tag: Some("review".into()),
+            ..facts()
+        });
+        let s = snapshot(&c, 64, HEIGHT);
+        assert_eq!(
+            s[11],
+            "|  t: replace your tag #review with the verdict.               |"
+        );
+        c.update(key(KeyCode::Char('е')));
+        assert!(c.replace_tag, "a Russian layout toggles too");
+        let s = snapshot(&c, 64, HEIGHT);
+        assert_eq!(
+            s[11],
+            "|  t: undo; the verdict replaces your tag #review.             |"
+        );
+        assert_eq!(c.focus, 2, "t chooses no result");
+        c.update(key(KeyCode::Char('s')));
+        c.update(key(KeyCode::Enter));
+        assert_eq!(
+            c.outcome,
+            Some(Outcome::Save {
+                result: "success".into(),
+                why: None,
+                replace_tag: true
+            })
+        );
     }
 
     #[test]

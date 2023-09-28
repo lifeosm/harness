@@ -19,6 +19,7 @@ mod signals;
 mod state;
 mod store;
 mod summary;
+mod tag;
 mod template;
 #[cfg(test)]
 mod testkit;
@@ -93,6 +94,19 @@ enum Cmd {
     },
     /// List sessions still in progress.
     Wip,
+    /// Set the tag of Claude sessions to their verdicts, as `claude --resume`
+    /// shows it (#success). harness does it after the card; this is for
+    /// sessions noted before. A tag of your own stays.
+    Tag {
+        /// Session keys, ids or prefixes.
+        sessions: Vec<String>,
+        /// Every Claude session with a note.
+        #[arg(long)]
+        all: bool,
+        /// Show what would be written; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Write the summary of marked sessions now.
     Summarize {
         /// Session keys, ids or prefixes.
@@ -186,6 +200,43 @@ fn main() -> ExitCode {
     }
 }
 
+/// `harness tag`: one line per session; 1 when a session failed.
+fn tag_cmd(cfg: &Config, sessions: &[String], all: bool, dry: bool) -> Result<i32> {
+    if all == !sessions.is_empty() {
+        bail!("name sessions or pass --all");
+    }
+    if !cfg.claude.tag {
+        bail!("tagging is off: `[claude] tag = false` in the config");
+    }
+    let keys: Vec<String> = if all {
+        store::list(cfg)
+            .into_iter()
+            .map(|(k, _)| k)
+            .filter(|k| store::split_key(k).0 == "claude")
+            .collect()
+    } else {
+        sessions.iter().map(|q| store::find(cfg, q)).collect::<Result<_>>()?
+    };
+    let mut code = 0;
+    for key in keys {
+        let line = match tag::sync_with(cfg, &key, false, dry) {
+            Ok(tag::Done::Written(t)) if dry => format!("#{t}: would be written"),
+            Ok(tag::Done::Written(t)) => format!("#{t}: written"),
+            Ok(tag::Done::Same(t)) => format!("#{t}: already"),
+            Ok(tag::Done::Kept { users, wanted }) => format!("#{users}: yours, stays (the verdict is {wanted})"),
+            Ok(tag::Done::Live) => "a running Claude holds the session; not tagged".into(),
+            Ok(tag::Done::Gone) => "the transcript is gone; skipped".into(),
+            Ok(tag::Done::Skipped) => "not a Claude session with a note; skipped".into(),
+            Err(e) => {
+                code = 1;
+                format!("{e:#}")
+            }
+        };
+        println!("{key}: {line}");
+    }
+    Ok(code)
+}
+
 fn run(cmd: Cmd) -> Result<i32> {
     match cmd {
         Cmd::Init { yes, no_hooks } => init::run(yes, no_hooks)?,
@@ -202,13 +253,14 @@ fn run(cmd: Cmd) -> Result<i32> {
                 Some(q) => store::find(&cfg, &q)?,
                 None => current(&cfg)?,
             };
-            store::mark(&cfg, &key, &result, why.as_deref())?;
+            tag::mark(&cfg, &key, &result, why.as_deref())?;
             println!("{key}: {result}");
             if result != "wip" {
                 summary::spawn_background(std::slice::from_ref(&key));
             }
         }
         Cmd::Wip => wip(&Config::load()?),
+        Cmd::Tag { sessions, all, dry_run } => return tag_cmd(&Config::load()?, &sessions, all, dry_run),
         Cmd::Summarize {
             sessions,
             pending,

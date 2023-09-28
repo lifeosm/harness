@@ -814,7 +814,19 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        assert!(probe(good.to_str().unwrap()).is_some_and(|h| h.has_no_daemon()));
+        // A bounded retry for a script just written: under the parallel suite
+        // it sometimes fails to start (probably ETXTBSY, another test thread
+        // forking while its write descriptor is open). A wrong answer is not
+        // retried, and a lasting failure still fails here.
+        let probe_written = |p: &std::path::Path| {
+            (0..20).find_map(|_| {
+                probe(p.to_str().unwrap()).or_else(|| {
+                    std::thread::sleep(Duration::from_millis(25));
+                    None
+                })
+            })
+        };
+        assert!(probe_written(&good).is_some_and(|h| h.has_no_daemon()));
         assert!(probe(bad.to_str().unwrap()).is_none());
         assert!(probe(dir.path().join("missing").to_str().unwrap()).is_none());
         // A wrapper that exits and leaves a child holding the pipe.

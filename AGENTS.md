@@ -11,8 +11,10 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
   the success rate are plans, and samples of them say so.
 - State facts about Claude Code and Codex only after checking their
   documentation; their storage formats change between versions.
-- harness reads transcripts and never rewrites them. Keep every design and
-  every sample consistent with that.
+- harness reads transcripts and never rewrites them; after the card it may
+  append one metadata record to a Claude Code transcript, the session tag
+  (`src/tag.rs`, `[claude] tag`). Keep every design and every sample
+  consistent with that.
 - AgentOS is a sibling project in early design. Mention it as such, without
   inventing its features.
 

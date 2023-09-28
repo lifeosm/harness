@@ -18,6 +18,7 @@ pub struct Config {
     pub track_all: bool,
     pub summary: Summary,
     pub ui: Ui,
+    pub claude: Claude,
     pub codex: Codex,
     /// Project names by a path pattern, `[[projects]]`.
     pub projects: Vec<Rule>,
@@ -69,6 +70,7 @@ impl Default for Config {
             track_all: false,
             summary: Summary::default(),
             ui: Ui::default(),
+            claude: Claude::default(),
             codex: Codex::default(),
             projects: Vec::new(),
             aliases: BTreeMap::new(),
@@ -101,6 +103,22 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Ui { motion: true }
+    }
+}
+
+/// `[claude]`: what harness does with Claude Code sessions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Claude {
+    /// true: after the verdict, harness appends one record to the session's
+    /// transcript, its tag, which `claude --resume` shows as `#success`.
+    /// false: harness never writes a transcript.
+    pub tag: bool,
+}
+
+impl Default for Claude {
+    fn default() -> Self {
+        Claude { tag: true }
     }
 }
 
@@ -536,6 +554,13 @@ pub fn template(rules: &[Rule], aliases: &BTreeMap<String, String>, commented: &
          # HARNESS_MOTION=0 does the same.\n\
          motion = true\n\
          \n\
+         [claude]\n\
+         # true: after the verdict, harness appends one record to the session's\n\
+         # transcript, its tag: `claude --resume` shows #success, #failure or\n\
+         # #wip. A tag of your own stays unless you replace it in the card.\n\
+         # false: harness never writes a transcript.\n\
+         tag = true\n\
+         \n\
          [codex]\n\
          # false: `harness with codex` runs an interactive session with\n\
          # `--no-daemon`, in its own process, where the hooks see the launch.\n\
@@ -619,11 +644,14 @@ mod tests {
         assert!(cfg.ui.motion);
         assert!(!cfg.summary.open);
         assert!(!cfg.codex.shared_server);
+        assert!(cfg.claude.tag, "on by default");
+        let off: Config = toml::from_str("[claude]\ntag = false\n").unwrap();
+        assert!(!off.claude.tag);
         let kept: Config = toml::from_str("[codex]\nshared_server = true\n[summary]\nopen = true\n").unwrap();
         assert!(kept.codex.shared_server && kept.summary.open);
         let old: Config = toml::from_str("track_all = false\n").unwrap();
         assert!(
-            !old.codex.shared_server && !old.summary.open,
+            !old.codex.shared_server && !old.summary.open && old.claude.tag,
             "a config of 0.2.1 reads as before"
         );
     }
