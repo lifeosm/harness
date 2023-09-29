@@ -1,8 +1,8 @@
 # harness.octolab.org
 
-A one-page site about harness, on Next.js 16 exported as static files for
-GitHub Pages. No docs theme yet: it is a landing page, and Nextra can come in
-when there are guides to write.
+A landing page about harness and its changelog, on Next.js 16 exported as
+static files for GitHub Pages. No docs theme yet, and Nextra can come in when
+there are guides to write.
 
 ## Run locally
 
@@ -31,10 +31,15 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `app/globals.css` | Palette, layout and the CSS animations |
 | `app/layout.jsx` | Fonts, title, description and social metadata |
 | `app/not-found.jsx` | The 404 page |
+| `app/changelog/page.jsx` | `/changelog/`: every release, newest first, with its slogan and description |
+| `app/changelog/[tag]/page.jsx` | `/changelog/vX.Y.Z/`: one release note; a tag without a note is the 404 |
+| `changelog/vX.Y.Z.md` | The release notes, the same files that become the GitHub releases |
+| `notes.mjs` | Reads the notes at build time; the newest one is the version the site names and links to |
+| `components/note.jsx` | Renders a note, and the bar and footer of the changelog pages |
 | `components/starfield.jsx` | The canvas sky: warp on scroll, parallax on pointer, comets |
 | `components/orbit.jsx` | Claude Code and Codex orbiting the harness core |
 | `components/loop.jsx` | The five stages of the loop |
-| `components/terminal.jsx` | The typed command line of v0.2.2 on made-up sessions |
+| `components/terminal.jsx` | The typed command line of the released version on made-up sessions |
 | `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
 | `public/thumb.png` | The social preview and the picture of the release announcement, rendered from `scripts/thumb.html` |
 

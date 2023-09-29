@@ -107,7 +107,7 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
-          node --test .github/scripts/release.test.mjs .github/scripts/goreleaser-check.test.mjs .github/scripts/workflows.test.mjs .github/scripts/hub-kit.test.mjs .github/scripts/card.test.mjs
+          node --test .github/scripts/release.test.mjs .github/scripts/goreleaser-check.test.mjs .github/scripts/workflows.test.mjs .github/scripts/hub-kit.test.mjs .github/scripts/card.test.mjs .github/scripts/notes.test.mjs
       - name: Publish the release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         env:

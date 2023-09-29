@@ -13,6 +13,8 @@ on:
       # every workflow: workflows.test.mjs refuses an action pinned by tag
       - '.github/workflows/**'
       - '.goreleaser.yml'
+      # notes.test.mjs holds the newest note and the version together
+      - 'Cargo.toml'
       - 'Taskfile'
       - 'bin/lib/**'
       - 'docs/**'
@@ -26,6 +28,8 @@ on:
       - '.github/settings.json'
       - '.github/workflows/**'
       - '.goreleaser.yml'
+      # notes.test.mjs holds the newest note and the version together
+      - 'Cargo.toml'
       - 'Taskfile'
       - 'bin/lib/**'
       - 'docs/**'

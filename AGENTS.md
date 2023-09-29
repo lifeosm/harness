@@ -69,7 +69,13 @@ the lifeosm organization.
 - Product changes first, release commit last: `chore(release): prepare
   vX.Y.Z`. It sets `version` in `Cargo.toml` (`cargo update -p harness
   --offline` follows in `Cargo.lock`), adds `docs/changelog/vX.Y.Z.md` and
-  brings the site, README and this file in line with the release.
+  brings the site, README and this file in line with the release. The
+  newest note is the version the site names and links to, so the site
+  shows it from the push of `main`, minutes before the tag;
+  `.github/scripts/notes.test.mjs` keeps the note and `Cargo.toml` together.
+  The social preview, `docs/public/thumb.png`, names the version in its
+  image and is the picture of the announcement: render it again from
+  `docs/scripts/thumb.html` (see docs/README.md).
 - Before the tag: `cargo test`, clippy, `tests/e2e.sh` with a key, and the
   manual scenarios of the release issue in a real terminal; then push `main`
   and watch `ci.yml` on the final commit to green with

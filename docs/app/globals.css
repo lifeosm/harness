@@ -133,6 +133,7 @@ main { overflow-x: clip; }
   font: 500 12px/1 var(--font-mono); letter-spacing: 0.14em; color: var(--acid);
   border: 1px solid rgba(212, 255, 58, 0.35); border-radius: 999px; background: rgba(212, 255, 58, 0.06);
 }
+a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shadow: 0 0 18px rgba(212, 255, 58, 0.3); }
 .blink { width: 8px; height: 8px; border-radius: 50%; background: var(--acid); box-shadow: 0 0 10px var(--acid); animation: blink 1.4s steps(2, end) infinite; }
 @keyframes blink { 50% { opacity: 0.15; } }
 
@@ -510,6 +511,8 @@ main { overflow-x: clip; }
 
 @media (max-width: 700px) {
   .nav-links { display: none; }
+  .nav-links-keep { display: flex; }
+  .nav-links-keep + .nav-gh { margin-left: 0; }
   .nav-gh { margin-left: auto; }
 }
 
@@ -540,3 +543,32 @@ main { overflow-x: clip; }
 
 /* parts of the page out of view stop their CSS animations (effects.jsx) */
 .idle, .idle *, .idle::before, .idle::after, .idle *::before, .idle *::after { animation-play-state: paused !important; }
+
+/* Changelog: the list of releases and one page per note. */
+.changelog { position: relative; z-index: 1; max-width: 860px; margin: 0 auto; padding: 120px 24px 64px; }
+.changelog-head h1 { margin: 0 0 18px; font: 700 clamp(32px, 5vw, 52px)/1.1 var(--font-display); }
+.changelog-head .lead { color: var(--mute); font-size: 18px; line-height: 1.6; }
+.changelog-head .eyebrow a { color: inherit; }
+.releases { display: grid; gap: 18px; margin: 40px 0 0; padding: 0; list-style: none; }
+.release-entry {
+  display: block; padding: 26px 28px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--panel); color: var(--ink); backdrop-filter: blur(6px);
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+.release-entry:hover { text-decoration: none; border-color: var(--cyan); box-shadow: 0 0 28px rgba(0, 240, 255, 0.18); transform: translateY(-2px); }
+.release-label { font: 500 12px/1 var(--font-mono); letter-spacing: 0.14em; color: var(--acid); }
+.release-entry h2 { margin: 12px 0 10px; font: 700 24px/1.25 var(--font-display); }
+.release-entry p { margin: 0 0 14px; color: var(--mute); line-height: 1.6; }
+.card-link { font: 500 13px/1 var(--font-mono); letter-spacing: 0.08em; color: var(--cyan); text-transform: uppercase; }
+.release-tag { color: var(--acid); }
+.prose { line-height: 1.7; font-size: 17px; }
+.prose h2 { margin: 40px 0 12px; font: 700 24px/1.25 var(--font-display); }
+.prose h3, .prose h4 { margin: 28px 0 10px; font: 700 19px/1.3 var(--font-display); }
+.prose ul { padding-left: 22px; }
+.prose li { margin: 0 0 10px; }
+.prose b { color: var(--ink); }
+.prose code { padding: 1px 6px; border: 1px solid rgba(140, 120, 255, 0.3); border-radius: 5px; font-size: 0.9em; color: var(--acid); overflow-wrap: anywhere; }
+.prose pre { padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: rgba(4, 2, 12, 0.7); overflow-x: auto; }
+.prose pre code { padding: 0; border: 0; color: var(--ink); }
+.release-pager { display: flex; justify-content: space-between; margin: 48px 0 0; font: 500 14px/1 var(--font-mono); }
+@media (prefers-reduced-motion: reduce) { .release-entry, .release-entry:hover { transition: none; transform: none; } }

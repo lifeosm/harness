@@ -6,7 +6,7 @@
 //   site.mjs settings                    (Pages on GitHub: source, domain and HTTPS as settings.json declares)
 //   site.mjs site-env                    (CI: SITE_URL and BASE_PATH of a preview, from settings.json pages)
 //   site.mjs smoke <site-url> [--retries <n>]
-//                                        (the site serves the page built for it, its assets, icon, preview and 404)
+//                                        (the site serves the page built for it, its assets, icon, preview, changelog and 404)
 //   site.mjs serve [<dir>] [--port <n>]  (local: serves the built site as Pages does, docs/dist by default)
 //   site.mjs doctor                      (on demand: settings, workflows and the live site, with remediation)
 //
@@ -141,6 +141,18 @@ async function smokeOnce(site, { pages, slug }) {
   expect(icon.status === 200, `${site}icon.svg: ${show(icon)}`)
 
   errors.push(...pageErrors(home.text, site))
+
+  // The version on the page leads to its release note, and the changelog lists them.
+  const chip = home.text.match(/<a\b[^>]*\bclass="[^"]*\bstatus-chip\b[^"]*"[^>]*>/)?.[0]
+  const note = chip?.match(/\bhref="([^"]*\/changelog\/v\d+\.\d+\.\d+\/)"/)?.[1]
+  expect(note, `${site}: the version does not link to its note under changelog/`)
+  const list = await probe(new URL('changelog/', site).href)
+  expect(list.status === 200 && list.type.includes('text/html'), `${site}changelog/: ${show(list)}, want the changelog`)
+  if (note) {
+    expect(list.text?.includes(`href="${note}"`), `${site}changelog/ does not list ${note}, the version the page links to`)
+    const r = await probe(new URL(note, site).href)
+    expect(r.status === 200 && r.type.includes('text/html'), `${new URL(note, site).href}: ${show(r)}, want the release note`)
+  }
 
   const missing = await probe(new URL('smoke-missing-page/', site).href)
   expect(missing.status === 404 && missing.text.includes('/_next/static/'), `${site}smoke-missing-page/: ${show(missing)}, want the site's own 404`)
@@ -286,7 +298,7 @@ async function doctor() {
     const site = expectedSite(want, slug)
     const smokeErrors = await smoke(site, 0)
     smokeErrors.forEach((e) => fail(`site: ${e}`))
-    if (!smokeErrors.length) ok(`site ${site} serves the page built for it, its assets, icon, preview and 404`)
+    if (!smokeErrors.length) ok(`site ${site} serves the page built for it, its assets, icon, preview, changelog and 404`)
   }
   return report
 }
@@ -322,7 +334,7 @@ async function main(mode, rest) {
       if (!opts._[0]) throw new Error('usage: site.mjs smoke <site-url> [--retries <n>]')
       const errors = await smoke(opts._[0], Number(opts.retries ?? 20))
       errors.forEach((e) => console.error(`smoke: ${e}`))
-      if (!errors.length) console.log(`smoke: ${slash(opts._[0])} serves the page built for it, its assets, icon, preview and 404`)
+      if (!errors.length) console.log(`smoke: ${slash(opts._[0])} serves the page built for it, its assets, icon, preview, changelog and 404`)
       process.exit(errors.length ? 1 : 0)
     }
     case 'serve': {

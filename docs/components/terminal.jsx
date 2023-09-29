@@ -6,11 +6,11 @@ import { useReducedMotion } from './motion'
 
 const TYPE_MS = 38, LINE_MS = 260
 
-// Types the v0.2.2 command line once, when it first scrolls into view,
+// Types the command line of the released version once, when it first scrolls into view,
 // and keeps the result on screen. One button stops the typing and shows it
 // all, or types it again; it stays in place, so keyboard focus stays on it.
 // With reduced motion it shows the whole session at once.
-export default function Terminal() {
+export default function Terminal({ version }) {
   const still = useReducedMotion()
   const [run, setRun] = useState(0)
   const [lines, setLines] = useState(terminal.length)
@@ -76,10 +76,10 @@ export default function Terminal() {
     <div className="term" ref={box} data-tilt>
       <div className="term-bar">
         <i /><i /><i />
-        <span>harness — v0.2.2</span>
+        <span>harness — {version}</span>
         <b>MADE-UP</b>
       </div>
-      <div className="term-body" role="region" aria-label="The harness v0.2.2 command line on made-up sessions" tabIndex={0}>
+      <div className="term-body" role="region" aria-label={`The harness ${version} command line on made-up sessions`} tabIndex={0}>
         {terminal.slice(0, lines).map((l, i) => (
           <div key={i} className={l.cmd ? 'term-cmd' : `term-out ${l.tone ?? ''}`}>
             {l.cmd ? <><span className="term-ps" aria-hidden="true">❯</span> {l.cmd}</> : l.out}

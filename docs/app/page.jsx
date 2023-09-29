@@ -4,7 +4,8 @@ import Orbit from '../components/orbit'
 import Starfield from '../components/starfield'
 import Terminal from '../components/terminal'
 import { chain, engines, phases, principles, problems, record, signals } from '../content.mjs'
-import { repoUrl } from '../site.mjs'
+import { latest, version } from '../notes.mjs'
+import { basePath, repoUrl } from '../site.mjs'
 
 // A heading that decodes from noise when it scrolls in. The real text keeps
 // its place in the layout and in the accessibility tree; the noise is drawn
@@ -40,6 +41,7 @@ function Github() {
 }
 
 export default function Home() {
+  const release = latest()
   return (
     <>
       <Starfield />
@@ -61,6 +63,7 @@ export default function Home() {
           <li><a href="#thin">Design</a></li>
           <li><a href="#flight">Roadmap</a></li>
           <li><a href="#chain">LifeOS</a></li>
+          <li><a href={`${basePath}/changelog/`}>Changelog</a></li>
         </ul>
         <a className="nav-gh" href={repoUrl} aria-label="harness on GitHub"><Github /><span aria-hidden="true">GitHub</span></a>
       </nav>
@@ -68,7 +71,7 @@ export default function Home() {
       <main id="main">
         <section id="top" className="hero" aria-labelledby="hero-title" data-idle>
           <div className="hero-copy">
-            <p className="status-chip"><span className="blink" />v0.2.2 · MARK SESSIONS, KEEP NOTES</p>
+            <a className="status-chip" href={`${basePath}/changelog/${release.tag}/`} title={`${release.title} Read the release.`}><span className="blink" />{release.tag} · MARK SESSIONS, KEEP NOTES</a>
             <h1 id="hero-title" className="hero-title">
               <span className="glitch" data-text="Agents that learn">Agents that learn</span>
               <span className="hero-accent">from your real work.</span>
@@ -134,8 +137,8 @@ export default function Home() {
             </article>
             </div>
             <div data-reveal style={{ '--d': '120ms' }}>
-              <Terminal />
-              <p className="fine">The command line of v0.2.2 on made-up sessions.</p>
+              <Terminal version={version} />
+              <p className="fine">The command line of {version} on made-up sessions.</p>
             </div>
           </div>
         </Section>
@@ -209,7 +212,7 @@ export default function Home() {
         <section className="final" aria-labelledby="final-title" data-idle>
           <div className="final-inner" data-reveal>
             <Title id="final-title">Built in the open.</Title>
-            <p>harness is built in public. v0.2.2 marks sessions and keeps notes; watch the repository for causes and reviews, or open an issue with the lesson your agents keep getting wrong.</p>
+            <p>harness is built in public. {version} marks sessions and keeps notes; watch the repository for causes and reviews, or open an issue with the lesson your agents keep getting wrong.</p>
             <div className="hero-cta">
               <a className="btn btn-primary" href={repoUrl}><Github /><span>Watch lifeosm/harness</span></a>
               <a className="btn btn-ghost" href={`${repoUrl}/issues/new`}><span>Share a lesson</span></a>
