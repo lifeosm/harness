@@ -43,7 +43,8 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
 | `public/thumb.png` | The social preview and the picture of the release announcement, rendered from `scripts/thumb.html` |
 
-Keep the page honest: v0.2.2 marks sessions and keeps notes, nothing more.
+Keep the page honest: v0.2.3 marks sessions, keeps notes and tags Claude
+sessions with the verdict, nothing more.
 Describe the rest as planned, keep the CLI sample on made-up sessions, and
 check facts about Claude Code and Codex against their documentation before
 stating them.

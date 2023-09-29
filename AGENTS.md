@@ -6,9 +6,10 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 
 ## Ground rules
 
-- Do not describe planned features as shipped. v0.2.2 marks and notes
-  sessions only. Causes, the weekly review and
-  the success rate are plans, and samples of them say so.
+- Do not describe planned features as shipped. v0.2.3 marks and notes
+  sessions and tags Claude sessions with the verdict, nothing more.
+  Causes, the weekly review and the success rate are plans, and samples of
+  them say so.
 - State facts about Claude Code and Codex only after checking their
   documentation; their storage formats change between versions.
 - harness reads transcripts and never rewrites them; after the card it may

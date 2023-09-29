@@ -1,6 +1,7 @@
 // The words of the page, kept apart from its effects. Everything here is
-// either true of Claude Code, Codex and harness v0.2.2 today, or marked as
-// planned: v0.2.2 marks sessions and keeps notes, nothing more.
+// either true of Claude Code, Codex and harness v0.2.3 today, or marked as
+// planned: v0.2.3 marks sessions, keeps notes and tags Claude sessions with
+// the verdict, nothing more.
 
 export const signals = [
   'edit rejected',
@@ -65,8 +66,8 @@ export const loop = [
 
 export const principles = [
   {
-    title: 'Logs stay untouched',
-    text: 'Transcripts stay exactly as Claude Code and Codex wrote them. Marks live in notes of their own, one per session, in your Logbook.',
+    title: 'Logs stay intact',
+    text: 'Transcripts stay as Claude Code and Codex wrote them; harness only appends the session tag to a Claude Code transcript, and one line in the config turns that off. Marks live in notes of their own, one per session, in your Logbook.',
   },
   {
     title: 'One hook, two agents',
@@ -113,7 +114,7 @@ export const engines = [
   },
 ]
 
-// A note of v0.2.2, on a made-up session.
+// A note of v0.2.3, on a made-up session.
 export const record = [
   ['session', 'harness with codex resume 019a7f3e-…-e1c4'],
   ['title', 'go.octolab.org hub'],
@@ -124,7 +125,7 @@ export const record = [
   ['summary', 'gpt-6-luna · store: false · 58k in, 1.9k out'],
 ]
 
-// The command line of v0.2.2, on made-up sessions: what the verdict card
+// The command line of v0.2.3, on made-up sessions: what the verdict card
 // and the summary leave in the scrollback.
 export const terminal = [
   { cmd: 'harness with codex' },

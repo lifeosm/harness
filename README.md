@@ -4,8 +4,9 @@ A thin harness for Claude Code and Codex that lets them improve on real
 practice: every session gets your verdict and a note, and next, a cause and
 the lessons turned into better rules, skills and prompts.
 
-**Status: v0.2.2.** The CLI marks sessions with a human verdict and keeps
-each one as a note; causes, tuning and measuring come later. The plan and
+**Status: v0.2.3.** The CLI marks sessions with a human verdict, keeps
+each one as a note and shows the verdict in the resume list of Claude
+Code; causes, tuning and measuring come later. The plan and
 the reasoning behind it live on the site: <https://harness.octolab.org/>.
 
 harness is part of [LifeOS](https://github.com/lifeosm), next to
@@ -25,11 +26,13 @@ with you; harness is how they get better at it.
    skills or prompts; you approve each one.
 5. **Measure** (planned) — the success rate shows whether a change helped.
 
-Transcripts are only read, never rewritten. Notes stay on your machine; only
+Transcripts are only read and never rewritten; to a Claude Code transcript
+harness appends one record per verdict, the session tag (`[claude] tag =
+false` turns it off). Notes stay on your machine; only
 the dialogue of a session you marked goes to the OpenAI or Anthropic API for
 its summary.
 
-## v0.2.2
+## v0.2.3
 
 ```sh
 brew install octolab/tap/harness   # macOS; or: cargo install --path .
@@ -41,9 +44,11 @@ harness with claude   # or: harness with codex [args]
 - `harness with claude|codex [args]` runs the agent with a token. Only
   sessions with the token get a note; the hooks do nothing for the others.
   After the agent exits, harness asks for the result in a card in the same
-  terminal: `success`, `failure` (with an optional why) or `wip` (Enter),
-  then shows the summary being written. The options of harness go before
-  the agent; everything after it is the agent's, `--help` included.
+  terminal: `success`, `failure` (with an optional why) or `wip`; Enter
+  keeps the verdict the session has, `wip` when it is new, and Esc skips
+  the question. Then it shows the summary being written. The options of
+  harness go before the agent; everything after it is the agent's,
+  `--help` included.
 - `harness with codex` runs an interactive session (no subcommand, a
   prompt, `resume`, `fork`) with `--no-daemon`: outside Codex's shared
   background server, in the TUI's own process, where the hooks see the
@@ -76,6 +81,13 @@ harness with claude   # or: harness with codex [args]
   `--approve-for-me`), `--remote` is given, the command runs no session
   (`codex queue`), or harness cannot tell the command, it leaves the flag
   out and says so.
+- After the card, every Claude Code session of the launch that has a note
+  gets its verdict as its tag: `claude --resume` (checked on Claude Code
+  2.1.334) shows `#success`, `#failure` or `#wip` and finds the session by
+  it. A tag of your own stays unless you press `t` in
+  the card. `harness mark` sets the tag too, `harness tag --all [--dry-run]`
+  tags the sessions noted before, and `[claude] tag = false` turns it off.
+  Nothing is written while an interactive Claude still runs the session.
 - On the first finished turn the root session gets a note in
   `<Logbook>/1. Stream/<agent>-<session-id>.md`. Subagents and nested
   `claude -p` or `codex exec` runs go to its `threads`.
@@ -119,7 +131,7 @@ fields, is one `json` block at the end of the note, with the schema
 schema version, on purpose: harness has one reader so far, and the notes of
 v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 
-`harness: "0.2.2"` in the frontmatter is the version that created the note,
+`harness: "0.2.3"` in the frontmatter is the version that created the note,
 set once, for information: harness never reads it back, and `schema` alone
 tells the shape of the block. It is always quoted, so Obsidian and Dataview
 take it as text (and sort it as text: `"0.10.0"` before `"0.9.0"`). Which harness wrote the current summary is told by `summary` itself:
@@ -132,7 +144,7 @@ is made changes.
 | `cwd`, `head`, `rules` | Where the session ran, the commit, and the rule files the agent could load, as `sha256:` hashes |
 | `threads` | Subagents and nested sessions |
 | `title` | Where the title harness set came from, `session` or `summary`, and its `value`; a title that differs from it is yours |
-| `transcript` | The transcript, read and never rewritten |
+| `transcript` | The transcript, read and never rewritten; harness only appends the session tag to a Claude Code transcript |
 | `started_at`, `marked_at`, `marked_by`, `why` | When the session started and was marked, by whom, and the reason of a failure |
 | `summary` | How the summary was made, below; `null` before the first one |
 | `requests` | How many summaries were asked for; a worker writes only the answer to the latest |

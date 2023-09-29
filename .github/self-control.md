@@ -43,6 +43,33 @@ is proven or moved into an issue.
   intact, and resumes it writable once the server lets it go. What fails becomes an issue, and a fix of shipped
   behaviour goes into the next patch.
 
+- [ ] **On v0.2.3, in a real terminal: the session tag**
+  ([HRNS-28](issues/HRNS-28.md)), on the released build with the real Claude
+  Code. Count the `tag` lines of the transcript while the card waits: a
+  running Claude writes the tag it took again at its exit.
+  - A new session marked `success` shows `#success` in `claude --resume`,
+    and searching for `success` finds it.
+  - A resume marked `wip` adds one tag line; the same verdict again adds
+    none.
+  - A tag of your own (`#mine`, appended while Claude is closed) gets the
+    card's `t` line: without `t` it stays and `harness.log` says so, with
+    `t` the verdict replaces it.
+  - With `[claude] tag = false` the card writes no tag and `harness tag`
+    refuses; back on, `harness tag <id>` writes the verdict of the note.
+  - The `t` line in a window of 40–50 columns, on a light and a dark theme:
+    the key stays visible, only the tail of the line is cut.
+
+  What fails becomes an issue, and a fix ships in the next patch.
+
+- [ ] **After the v0.2.3 tag: the first publication through brew-action and
+  changelog-action.** Proven when `cd` is green with its `brew` and
+  `changelog` jobs; the tap holds `harness--v0.2.3` on a verified commit
+  whose message ends with the `Source:` and `Publisher:` trailers, and
+  `catalog/harness/index.json` there has the tagline of the card; and
+  octopot/kamil.samigullin.info holds `changelog/<date>-harness-v0.2.3/`
+  with a green deploy. If a job failed, fix the cause it names and
+  `gh run rerun <run-id> --failed`.
+
 ## Decisions waiting
 
 - [ ] **Before planning v0.3.0**: review the visual report "harness v0.2.0:
