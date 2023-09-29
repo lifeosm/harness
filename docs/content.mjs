@@ -44,7 +44,7 @@ export const loop = [
   {
     key: 'mark',
     title: 'Mark',
-    text: 'When the agent exits, harness asks in the same terminal: success, failure or wip. Enter keeps wip, so nothing falls through. The session becomes a note in your Logbook.',
+    text: 'When the agent exits, harness asks in the same terminal: success, failure or wip. Enter keeps the verdict the session has, wip when it is new, so nothing falls through. The session becomes a note in your Logbook.',
   },
   {
     key: 'trace',
@@ -74,7 +74,7 @@ export const principles = [
   },
   {
     title: 'No questions mid-work',
-    text: 'The question comes after the agent exits, never in the middle of work. A verdict is one word, and Enter skips it.',
+    text: 'The question comes after the agent exits, never in the middle of work. A verdict is one word, and Esc skips it.',
   },
   {
     title: 'Local first',
