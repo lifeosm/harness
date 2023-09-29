@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-12-03T11:05:50Z
-updatedAt: 2026-12-03T12:30:44Z
-lastEditedAt: 2026-12-03T12:30:44Z
+updatedAt: 2026-12-03T19:17:49Z
+lastEditedAt: 2026-12-03T19:17:49Z
 closedAt: null
 ---
 
@@ -27,7 +27,7 @@ closedAt: null
 
 The resume pickers of Claude Code and Codex list sessions by title and time, without the verdict harness asked for and without the session id. To find the session that is still `wip`, or the one that ended in failure, the user opens the Logbook and matches notes to sessions by hand. The verdict should be visible where the user picks a session.
 
-The work comes in two layers, both for v0.2.3. The first stands on a field the agent made for it: the session tag of Claude Code. The second is a workaround for Codex, which has no tag its picker shows: the verdict goes into the thread name.
+The work comes in two layers: the first for v0.2.3, the second for the patch after it. The first stands on a field the agent made for it: the session tag of Claude Code. The second is a workaround for Codex, which has no tag its picker shows: the verdict goes into the thread name.
 
 ## PoC
 
@@ -45,11 +45,12 @@ A sketch from the research of 2026-12-03 on Claude Code 2.1.334 and Agent SDK 0.
 ### Layer 1: Claude Code, the session tag
 
 - [ ] Investigation, before code, with the versions and the date in a dated spec in `docs/specs/`: the shape of the `tag` record (the SDK writes it with and without `uuid` and `timestamp`), where the picker reads it (the tail of the transcript) and since which Claude Code version; that a running Claude adopts a tag appended from outside and stamps it again at exit; what the issues of anthropics/claude-code say of tags (one tag per session, latest wins; requests for `/tag`, several tags and grouping, such as anthropics/claude-code#95164, #31767 and #54125, are closed without a plan). The spec ends with go or no-go.
-- [ ] The contract changes, in the same change: "harness reads transcripts and never rewrites them; after the card it may append one metadata record, the session tag". AGENTS.md, `src/transcript.rs`, the README and the site say it in these words; the release note says it plainly.
+- [ ] The contract changes: "harness reads transcripts and never rewrites them; after the card it may append one metadata record, the session tag". AGENTS.md and `src/transcript.rs` say it in the change itself; the README and the site, which describe the released version, in the release commit; the release note says it plainly.
 - [ ] After the card, the launcher sets the tag of every Claude session of the launch to its verdict, the default `wip` included: one appended line, only to a non-empty regular file, never while the session runs, never in a hook. A resumed session keeps its tag until a new verdict replaces it; nothing is written when the tag already is the verdict.
 - [ ] A tag harness did not write is the user's: the card offers to replace it with the verdict and the user chooses; harness records the tags it wrote in its own state, outside the note and the transcript.
 - [ ] Silent and bounded: a failure goes to `harness.log`; the verdict, the note and the exit code stay as they are.
-- [ ] Unit tests cover the tag rules (own tag, the user's tag, repeated verdict, missing or empty transcript); `tests/e2e.sh` checks the tag record after a marked session on a temporary config; the release issue lists the manual check in `/resume`.
+- [ ] `[claude] tag = false` turns the write off; `harness tag <session>…` and `harness tag --all [--dry-run]` tag the sessions noted before, by the same rules, never replacing the user's tag.
+- [ ] Unit tests cover the tag rules (own tag, the user's tag, repeated verdict, missing or empty transcript); `tests/e2e.sh` checks the tag record after a marked session on a temporary config; `.github/self-control.md` lists the manual check in `/resume`, made after the release.
 
 ### Layer 2: Codex, the verdict in the thread name
 
