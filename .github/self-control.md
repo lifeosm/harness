@@ -61,15 +61,6 @@ is proven or moved into an issue.
 
   What fails becomes an issue, and a fix ships in the next patch.
 
-- [ ] **After the v0.2.3 tag: the first publication through brew-action and
-  changelog-action.** Proven when `cd` is green with its `brew` and
-  `changelog` jobs; the tap holds `harness--v0.2.3` on a verified commit
-  whose message ends with the `Source:` and `Publisher:` trailers, and
-  `catalog/harness/index.json` there has the tagline of the card; and
-  octopot/kamil.samigullin.info holds `changelog/<date>-harness-v0.2.3/`
-  with a green deploy. If a job failed, fix the cause it names and
-  `gh run rerun <run-id> --failed`.
-
 ## Decisions waiting
 
 - [ ] **Before planning v0.3.0**: review the visual report "harness v0.2.0:
