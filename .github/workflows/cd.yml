@@ -198,6 +198,24 @@ jobs:
           kind: cli
           note: docs/changelog/{tag}.md
           notes-url: https://harness.octolab.org/changelog/{tag}/
+      # the same announcement in the changelog of the line, octolab/changelog
+      # behind changelog.octolab.org: the same App, a token of its own
+      - name: Mint the token of the changelog of the line
+        id: line
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+          owner: octolab
+          repositories: changelog
+      - name: Announce the release in the changelog of the line
+        uses: octomation/changelog-action@4f8399a43cc6147a7ac1a1017f378b66cce0b7f0 # v0.1.0
+        with:
+          token: ${{ steps.line.outputs.token }}
+          catalog-repository: octolab/changelog
+          kind: cli
+          note: docs/changelog/{tag}.md
+          notes-url: https://harness.octolab.org/changelog/{tag}/
 
   notify:
     name: Notifying
