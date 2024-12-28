@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-12-15T16:30:14Z
-updatedAt: 2026-12-15T16:30:22Z
-lastEditedAt: null
+updatedAt: 2026-12-15T16:38:52Z
+lastEditedAt: 2026-12-15T16:38:52Z
 closedAt: null
 ---
 
@@ -68,4 +68,5 @@ With `skills@1.9.0`, the version pinned in CI, `npx skills add octolab/skills --
 - [ ] A written comparison lists the CLI behaviours harness would need to cover, including repository, ref and subdirectory selection, one or several skills, `--skill '*'`, agent choice, project and global installs, non-interactive use, aliases, listing, checking, updating and removal.
 - [ ] The comparison shows what happens when two plugins supply `install`, when the catalog order changes and when one copy is updated or removed. It covers both a qualified name and an ambiguous bare name.
 - [ ] A worked example adds one skill to `hugs` and another to a sibling plugin. It shows which skills arrive on update for a whole-plugin install and for a single-skill install, including with `--source` and `--discover`.
+- [ ] The comparison includes a third option besides keeping or replacing the skills CLI: harness as a wrapper over the native plugin managers, `claude plugin install` and `codex plugin add`, which already keep `plugin:skill` names, update a plugin as a whole and install a bundle as one unit. It names what a flat install into `.claude/skills/<name>` or `.agents/skills/<name>` cannot do by any installer (two skills named `install` cannot sit side by side there), and which agents without plugins would still need a flat install and its renaming rule.
 - [ ] The decision says whether harness should replace the skills CLI for OctoLab, why, and which behaviours to preserve or deliberately leave out. If the CLI stays, the decision gives the commands to use and the limitations that remain.
