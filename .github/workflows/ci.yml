@@ -4,7 +4,13 @@ on:
   pull_request:
     branches: [ main ]
     paths:
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/*.yml'
+      - '.github/scripts/**'
+      - '.goreleaser.yml'
+      - 'README.md'
+      - 'docs/changelog/**'
+      - 'docs/public/thumb.png'
+      - 'docs/public/icon.svg'
       - 'Cargo.lock'
       - 'Cargo.toml'
       - 'rustfmt.toml'
@@ -13,7 +19,13 @@ on:
   push:
     branches: [ main ]
     paths:
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/*.yml'
+      - '.github/scripts/**'
+      - '.goreleaser.yml'
+      - 'README.md'
+      - 'docs/changelog/**'
+      - 'docs/public/thumb.png'
+      - 'docs/public/icon.svg'
       - 'Cargo.lock'
       - 'Cargo.toml'
       - 'rustfmt.toml'
@@ -54,3 +66,51 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+
+  hub-check:
+    name: Hubs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # hub:check begin
+      # hub:check:brew v1
+      - name: Check brew
+        if: ${{ !cancelled() }}
+        uses: octomation/brew-action@0a5df22ca9608a76a20a15f7a73294629a96e519 # v0.3.0
+        with:
+          command: check
+          catalog-repository: octolab/homebrew-tap
+          name: harness
+      # /hub:check:brew
+      # hub:check:changelog v1
+      # the newest release note and the picture make the announcement its
+      # release would get; check builds it and refuses what publish would,
+      # and says whether ownership.yml of the changelog holds the name for
+      # this repository, leaves it free, or holds it for another, a refusal
+      - name: Find the newest release note
+        id: changelog-note
+        if: ${{ !cancelled() }}
+        env:
+          NOTE: 'docs/changelog/{tag}.md'
+        shell: bash
+        working-directory: .
+        run: |
+          shopt -s nullglob
+          prefix="${NOTE%%\{tag\}*}"
+          suffix="${NOTE#*\{tag\}}"
+          tag="$(for f in ${NOTE//\{tag\}/v*}; do t="${f#"$prefix"}"; t="${t%"$suffix"}"; if [[ "$t" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "$t"; fi; done | sort -V | tail -n 1)"
+          [ -n "$tag" ] || echo "::notice title=Changelog::no release note ${NOTE}; nothing to check"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+      - name: Check changelog
+        if: ${{ !cancelled() && steps.changelog-note.outputs.tag != '' }}
+        uses: octomation/changelog-action@b8f84e5eb6426046b8c981df3b0ed41fc1a4f7e2 # v0.4.1
+        with:
+          command: check
+          tag: ${{ steps.changelog-note.outputs.tag }}
+          catalog-repository: octolab/changelog
+          note: docs/changelog/{tag}.md
+          notes-url: https://harness.octolab.org/changelog/{tag}/
+      # /hub:check:changelog
+      # hub:check end

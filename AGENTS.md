@@ -48,21 +48,63 @@ The site lives in `docs/` and is described in [docs/README.md](docs/README.md).
 
 ## Releasing
 
-A release is a curated note plus a signed tag. `cd.yml` first checks, in a
-`preflight` job of its own, that the tap admits harness; then it checks the
-tag, the versions and the note, builds the macOS binaries with GoReleaser
-on a Mac and publishes the GitHub release. GoReleaser only writes
-`Formula/harness.rb`: the `brew` job publishes it to
-[octolab/homebrew-tap](https://github.com/octolab/homebrew-tap) with
-octomation/brew-action, together with `catalog/harness/index.json` and
-`history/harness/vX.Y.Z.json`, in one commit
-signed as the OctoLab Releaser App. A dispatch of `cd.yml` builds a snapshot
-and publishes nothing; `doctor.yml` checks weekly that the App is installed
-on the tap and that the tap admits harness. The App has the repository
-permissions Contents: Read and write and Variables: Read-only on the tap
-and on octopot/kamil.samigullin.info, where the `changelog` job writes;
-its `OCTOLAB_RELEASER_CLIENT_ID` and `OCTOLAB_RELEASER_KEY` are secrets of
-the lifeosm organization.
+<!-- hub:presentation v1 -->
+### How the hubs present this project
+
+The OctoLab hubs (Go modules, skills, the Homebrew tap, install scripts) build this project's card from what this repository publishes. Nothing is written by hand in the hubs, so keep these in order.
+
+Once:
+
+- **Repository description** — one line, `<emoji> <what it is>.` Every hub shows it.
+- **Website** — the https address of the project's site, if it has one.
+- **Topics** — declare the axes with topics of the form `<axis>--<value>`: one `kind--<kind>` (a template repository needs none: the Template flag says it), one `theme--<theme>`, at most one `family--<family>`, and `status--<status>` when the project is not active. An archived project is declared by the Archived flag. The prefixes `kind--`, `theme--`, `family--`, `status--` are reserved. Values are open; the ones in use today are:
+  - kinds: `cli`, `app`, `action`, `service`, `library`, `research`, `catalog`, `template`, `site`
+  - themes: `agents`, `dev-workflow`, `knowledge`, `productivity`, `go-toolkit`, `platform`
+  - families: `octolab`, `tact`, `sparkle`, `hugs`, `lifeos`
+  - statuses: `experimental`, `legacy`
+- **README** — open it with `# Name` and a paragraph about the project before the first subheading. The hubs take the title from that heading and the description from that paragraph. For them to get both: the heading is a `#` line, not `<h1>` and not an underlined title, and not a generic word (`Tool`, `Service`, `Module`, `Library`, `Template`, `Project`); the paragraph stands outside a quote, is not set wholly in bold or italics, and is at most 400 characters. A quote, badges and a bold line in the header are fine, but none of them becomes the description.
+- **`docs/public/thumb.png`** — PNG, 2400×1260 or 1200×630, at most 2 MiB. Use the same file as the site's `og:image`.
+- **`docs/public/icon.svg`** — a square mark, at most 64 KiB, no scripts and no external references.
+
+For every release:
+
+- If the project publishes a GitHub release, title it `<tag> — Slogan.` with a slogan of at most 48 characters, the same as the heading of the release note. The hubs show the slogan as "what is new". A project released by a tag alone needs nothing here.
+- Before creating the tag, run `command: check` of every hub action this repository uses and fix what it refuses; read its warnings.
+- The release publishes to every hub this repository uses in one run: `cd.yml` calls `.github/workflows/cd.hub.yml` after the release is built. The `check` steps run in CI on every pull request and push to `main`.
+
+Between releases the hubs do not follow this repository: a change of the description, website or topics reaches them only when the project publishes again. To update the cards without a new release, run the `Hubs` workflow (`.github/workflows/cd.hub.yml`) by hand; an empty tag means the latest stable release.
+<!-- /hub:presentation -->
+
+<!-- hub:brew v1 -->
+### Homebrew tap
+
+`cd.hub.yml` publishes this project's Formula or Cask to the Homebrew tap that `catalog-repository` names with `octomation/brew-action` (`command: publish`) after the release is built, on stable tags only; on a prerelease tag it does nothing. The card in the tap holds facts only: the site of the tap (Hugs) makes the page and the `brew` commands from them.
+
+- GoReleaser writes the package file: `brews` (or `homebrew_casks`) with `skip_upload: true`. The release job keeps `dist/homebrew` as the artifact `homebrew`; the `brew` job of `cd.hub.yml` downloads it and passes the file as the `formula` (or `cask`) input. Every `url` downloads an asset of the tag's GitHub release, and its `sha256` is that asset's checksum.
+- A service: the Formula's `service do` block (from `service:` of the `brews` entry), with its address `http://<name>.localhost:<port>/` in `caveats`, or the `service-url` input. Set `service-open` only when the address alone shows nothing (such as `<binary> service open`).
+- The axes must agree with the package: `kind--service` for a Formula with a `service do` block, `kind--app` for a Cask with an `app`. `check` refuses a mismatch.
+- The `link` step writes the link of this channel to `.hub-links/brew.json`: the tap, the name, the tag, Formula or Cask and whether it runs a service, read from `.goreleaser.yml` at the tag. The job `links` merges the files of every channel into one list (`jq -s . .hub-links/*.json`), and `publish` keeps the links of the other showcases as its neighbours. Nothing to set by hand.
+- To publish again without a release (a new description, topics, neighbours), run the `Hubs` workflow by hand with the tag, or empty for the latest: the run has no artifact, and `publish` takes the package file of that version from the tap. An older tag writes only its entry in the tap's history.
+- When `publish` is refused because the tap does not admit this repository, its message carries the command for an owner of the tap's organization (`PUB_BREW`, keyed by the repository id). Once it has run, rerun the failed job. A name another repository holds in the tap is refused by the tap itself: choose another name.
+<!-- /hub:brew -->
+
+### Releasing harness
+
+A release is a curated note plus a signed tag. On a tag push, `cd.yml`
+calls the weekly `doctor.yml` as its preflight. It mints the App token for
+the tap and runs brew-action's check, including admission by repository ID.
+The release job checks the signed tag and Rust versions, takes the title and
+body from changelog-action's check and builds the macOS release with
+GoReleaser. A manual run of `cd.yml` always builds a snapshot.
+
+After a stable release, `cd.hub.yml` collects links and publishes to the tap
+and both changelogs. A manual run of **Hubs** publishes again. The OctoLab
+Releaser App needs Contents read/write and Variables read on each destination.
+Mint each token without `permission-*` inputs so it can read the shared
+organization variable. The secrets are `OCTOLAB_RELEASER_CLIENT_ID` and
+`OCTOLAB_RELEASER_KEY` of lifeosm. Only the owner may change admission.
+Hand over the action's suggested commands and run them only with the
+owner's explicit OK in the conversation.
 
 - The agent brings the shells, the maintainer fires: the agent stages one
   commit at a time and hands over `git contrib < <file>`; the maintainer
@@ -78,14 +120,12 @@ the lifeosm organization.
   image and is the picture of the announcement: render it again from
   `docs/scripts/thumb.html` (see docs/README.md).
 - Before the tag: `cargo test`, clippy, `tests/e2e.sh` with a key, and the
-  manual scenarios of the release issue in a real terminal; then push `main`
+  manual scenarios of the release plan in a real terminal; then push `main`
   and watch `ci.yml` on the final commit to green with
   `gh run watch <id> --exit-status` (dispatch it when the path filters skip
   the commit).
-- Before the tag, `node .github/scripts/release.mjs hubs` checks the card
-  and asks the tap, with your `gh`, whether it admits harness: a refusal
-  names `PUB_BREW`, see
-  [A hub refused the publication](#a-hub-refused-the-publication).
+- The PR checks run without the App token. Release doctor and the tag
+  preflight verify admission. A failure to read the gate blocks the build.
 - After the push, `cd` is green, its `brew` job included, and the tap holds
   the tag `harness--vX.Y.Z` on a verified commit signed as the App, whose
   message ends with `Source: lifeosm/harness@<release commit>` and
@@ -99,23 +139,13 @@ the lifeosm organization.
   Formula the release job kept as the run's `homebrew` artifact and never
   runs GoReleaser again; the artifact lives 30 days.
 - A published release is frozen; a missed fix ships in the next patch.
-- The `changelog` job of `cd` announces a stable release on
-  kamil.samigullin.info with octomation/changelog-action: the title and
-  description of the note and `docs/public/thumb.png` become a record in
-  octopot/kamil.samigullin.info, which `PUB_CHANGELOG` of octopot admits.
-  `release.mjs check` holds the note to the action's rules: the first `#`
-  heading equals the title, the slogan has at most 48 characters, the
-  description is one line of at most 400. The job does not wait for `brew`;
-  if it failed, fix the cause its message names (see
-  <https://changelog-action.octolab.org/troubleshooting/>) and run
-  `gh run rerun <run-id> --failed`. A published record is frozen.
 - [.github/self-control.md](.github/self-control.md) holds the checks a
   release leaves open: when to look, what proves it, what to do if it
   fails. An item goes once proven or filed as an issue; the file is public.
 
 ```sh
-node .github/scripts/release.mjs check vX.Y.Z && node .github/scripts/release.mjs hubs --tag vX.Y.Z
-git tag -s vX.Y.Z -F .agents/release/vX.Y.Z/annotation.txt && git tag -v vX.Y.Z && node .github/scripts/release.mjs check vX.Y.Z && node .github/scripts/release.mjs hubs --tag vX.Y.Z && git push --atomic origin main vX.Y.Z
+node .github/scripts/release.mjs check vX.Y.Z
+git tag -s vX.Y.Z -F .agents/release/vX.Y.Z/annotation.txt && git tag -v vX.Y.Z && node .github/scripts/release.mjs check vX.Y.Z && git push --atomic origin main vX.Y.Z
 gh run watch --exit-status "$(gh run list -w cd.yml -c "$(git rev-parse 'vX.Y.Z^{commit}')" -L 1 --json databaseId -q '.[0].databaseId')"
 gh api repos/octolab/homebrew-tap/commits/harness--vX.Y.Z -q '.commit.verification.verified, .commit.message'
 gh api -H 'Accept: application/vnd.github.raw' 'repos/octolab/homebrew-tap/contents/catalog/harness/index.json?ref=harness--vX.Y.Z' | jq -r '.written_by, .repository_id, .tag, .sha'
@@ -127,37 +157,20 @@ line per paragraph and per bullet, with no hard wrap: GitHub keeps the line
 breaks of a release, and a note wrapped at 80 columns reads as a narrow
 column beside an empty half of the page (v0.2.1).
 
-### A hub refused the publication
+<!-- hub:changelog v1 -->
+### Changelog
 
-The tap reads the octolab organization variable `PUB_BREW`, shared with
-`octolab/homebrew-tap`. Its JSON object maps decimal repository IDs to
-`owner/repo` strings. The key `1475521890` admits `lifeosm/harness` even
-after a rename. The tap tracks ownership of the Formula in `ownership.yml`.
+Each stable release announces itself in the changelogs `octolab/changelog` and `octopot/kamil.samigullin.info` with `octomation/changelog-action`: the job `changelog` of `.github/workflows/cd.hub.yml`, which the release workflow calls after the release is published, writes one announcement of the tag in each and keeps the links of the other channels of the release in it, and the step `Link changelog` of `.github/workflows/cd.hub.yml` gives the other hubs the facts of the announcement in `octolab/changelog`, the changelog they link to (`.hub-links/changelog.json`). The showcase builds its feed and its pages from the announcements.
 
-- `release.mjs hubs` uses `GITHUB_REPOSITORY_ID` in Actions and looks up
-  the origin repository with `gh` locally. The doctor and release preflight
-  warn on an outage or rate limit. A malformed registry, missing variable
-  or missing ID blocks a stable release. The action checks again on publish.
-- `node .github/scripts/release.mjs hubs --fix` prints commands for the
-  owner to review. It checks the organization variable with the owner's
-  `gh`. It suggests creating it only on a confirmed 404, adding an ID to
-  an existing registry with a PATCH, or sharing the variable with the tap.
-  If the registry is malformed the owner must repair it first.
-- Hand the commands to the owner of octolab and run them only with the
-  owner's OK in this conversation. The agent never edits the gate on its
-  own. Only one owner should edit the registry at a time because concurrent
-  writes can overwrite each other.
-- Then `node .github/scripts/release.mjs hubs` shows `admits`. Before a tag,
-  go on with the release. After a refused `cd` the tag stays, since the
-  gate is a variable, not a commit: `gh run rerun <run-id> --failed`. A
-  refusal in the `preflight` job stopped `cd` before the build, so the rerun
-  publishes the release; a refusal in the `brew` job reruns that job alone.
-- `the token cannot read the organization variables shared with the hub
-  (403)` is no refusal: the App lacks the repository permission Variables:
-  read, the installation has not accepted it, or a workflow minted the
-  token with a `permission-*` input. The owner grants it in the App's
-  settings and accepts it on the octolab installation; then
-  `gh run rerun <run-id> --failed`. Like a refusal, it fails a stable tag.
+- The job `changelog` announces in every row of its list, `strategy.matrix.include`: add a row `- { owner: <owner>, repo: <name> }` to announce in one more changelog, delete its row to stop. The job is kept by hand in `cd.hub.yml` until the changelog skill takes it: its connect refuses the job for now. Keep `octolab/changelog` in the list, the changelog the other hubs link to: to stop announcing there, repoint the step `Link changelog`, the region `hub:check:changelog` and the preview command below to another changelog first, then delete its row. Each row is a job of its own, `hub / Changelog (<owner>/<repo>)` in the run of the release: a rerun of the failed jobs runs only the changelogs that failed again, and `gh run rerun --job <job-id>` one of them, its `databaseId` in `gh run view <run-id> --json jobs`. The job waits for the job `links` and does not run when it fails, since an announcement is written once; a link step that fails leaves its link out of the announcement.
+- Write the note of every release at `docs/changelog/vX.Y.Z.md`, or where the input `note` points: its first heading is `# vX.Y.Z — Slogan.`, the slogan at most 48 characters and the same as the title of the GitHub release. Front matter is optional: a `title` equal to the heading and a one-line `description` of at most 400 characters.
+- The picture is `docs/public/thumb.png` of the common block: without it, or with one that fails, the announcement goes out without a picture.
+- Set inputs only when needed, the same in the job `changelog` and the regions `hub:link:changelog` and `hub:check:changelog`: `notes-url` (the page of the note on the project's site, `{tag}` for the tag), `project` (the name in the changelog when it is not the repository name) and `note`.
+- Before every tag, write its note and run `npx --yes github:octomation/changelog-action#b8f84e5eb6426046b8c981df3b0ed41fc1a4f7e2 preview --tag vX.Y.Z --catalog-repository octolab/changelog --note 'docs/changelog/{tag}.md' --notes-url 'https://harness.octolab.org/changelog/{tag}/' # v0.4.1`; fix what it refuses and read its warnings. It also says whether the project's name is this repository's in the changelog's `ownership.yml`, free (the first announcement claims it), or held by another repository, a refusal. The job `hub-check` of CI checks the newest note the same way.
+- Release from an annotated tag `vX.Y.Z` signed with a key GitHub verifies: the announcement refuses a lightweight or unverified tag, and an immutable release made from one keeps it.
+- An announcement is written once: a rerun of the same release leaves it as it is; it writes a commit only to claim the name in the changelog's `ownership.yml` when the name has no line there yet. When the announcement fails after the release is out, rerun the failed jobs of the run: `gh run rerun <run-id> --failed`. A run of the `Hubs` workflow by hand from `main` for a released stable tag whose note is in the tagged commit announces it too, with the links of that run, its rows named `Changelog (<owner>/<repo>)`: a tag announced already keeps its announcement.
+- When the announcement is refused because the changelog does not admit this repository, its message carries the command for an owner of the changelog's organization (`PUB_CHANGELOG`, one key per repository, whatever projects it announces). Once it has run, rerun the failed job. When it is refused because the name is held by another repository in the changelog's `ownership.yml`, set the input `project` to another name, or ask a maintainer of the changelog to move the line.
+<!-- /hub:changelog -->
 
 ## Commits
 

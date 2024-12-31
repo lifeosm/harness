@@ -1,6 +1,7 @@
 name: Release doctor
 
 on:
+  workflow_call:
   # an expired App key or a removed installation shows up before a tag
   schedule:
     - cron: 0 6 * * 1 # at 06:00 every Monday, UTC
@@ -24,27 +25,21 @@ jobs:
     steps:
       - name: Checkout the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check release secrets
-        id: preflight
-        env:
-          OCTOLAB_RELEASER_CLIENT_ID: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
-          OCTOLAB_RELEASER_KEY: ${{ secrets.OCTOLAB_RELEASER_KEY }}
-        run: node .github/scripts/release.mjs preflight
-      # proves the App is installed on the tap, the only place it publishes
-      # to; no permission-* input, so the token keeps the App's Variables:
-      # read for the next step
+        with:
+          persist-credentials: false
+      # Keep the App's Variables: read permission for PUB_BREW.
       - name: Mint the tap token
         id: tap
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
           private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
-          owner: ${{ steps.preflight.outputs.tap-owner }}
-          repositories: ${{ steps.preflight.outputs.tap-name }}
-      # the gate of the tap, read with that token, as cd does before it
-      # publishes: a variable closed since the last release, or an App
-      # without Variables: read, shows here
-      - name: Check the hub admission
-        env:
-          HUB_TOKEN_TAP: ${{ steps.tap.outputs.token }}
-        run: node .github/scripts/release.mjs hubs
+          owner: octolab
+          repositories: homebrew-tap
+      - name: Check the tap and the Formula
+        uses: octomation/brew-action@0a5df22ca9608a76a20a15f7a73294629a96e519 # v0.3.0
+        with:
+          command: check
+          token: ${{ steps.tap.outputs.token }}
+          catalog-repository: octolab/homebrew-tap
+          name: harness

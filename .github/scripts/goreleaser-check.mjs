@@ -68,20 +68,20 @@ export function homebrewEntry(text) {
 // Once octomation/brew-action publishes the Formula or the Cask, GoReleaser
 // only writes it to dist/homebrew: skip_upload is true, no token reaches it,
 // and the file brew-action reads is the one GoReleaser writes.
-export function checkBrews({ goreleaser = read('.goreleaser.yml'), cd = read('.github/workflows/cd.yml') } = {}) {
+export function checkBrews({ goreleaser = read('.goreleaser.yml'), cd = read('.github/workflows/cd.hub.yml') } = {}) {
   if (!/uses:\s*['"]?octomation\/brew-action@/.test(cd ?? '')) return []
   const entry = homebrewEntry(goreleaser ?? '')
-  if (!entry) return ['.goreleaser.yml: no brews or homebrew_casks entry, but cd.yml runs octomation/brew-action; GoReleaser must write the file it publishes']
+  if (!entry) return ['.goreleaser.yml: no brews or homebrew_casks entry, but cd.hub.yml runs octomation/brew-action; GoReleaser must write the file it publishes']
   const errors = []
   if (entry.skipUpload !== 'true') {
-    errors.push(`.goreleaser.yml: ${entry.section} skip_upload is ${entry.skipUpload ?? 'unset'}; set it to true: the brew job of cd.yml publishes the file with octomation/brew-action`)
+    errors.push(`.goreleaser.yml: ${entry.section} skip_upload is ${entry.skipUpload ?? 'unset'}; set it to true: the brew job of cd.hub.yml publishes the file with octomation/brew-action`)
   }
   if (entry.token) errors.push(`.goreleaser.yml: ${entry.section} repository.token is set; remove it: GoReleaser no longer writes to the tap`)
   if (entry.name && !entry.name.includes('{{')) {
     const file = ['dist/homebrew', entry.directory, `${entry.name}.rb`].filter(Boolean).join('/')
     const inputs = [...cd.matchAll(/^\s+[\w-]+:\s*['"]?(dist\/homebrew\/\S+?\.rb)['"]?\s*$/gm)].map((m) => m[1])
-    if (!inputs.includes(file)) {
-      errors.push(`.github/workflows/cd.yml: octomation/brew-action reads ${inputs.join(', ') || 'no dist/homebrew/*.rb'}, GoReleaser writes ${file}; make the input name that file`)
+    if (!inputs.length || inputs.some((input) => input !== file)) {
+      errors.push(`.github/workflows/cd.hub.yml: octomation/brew-action reads ${inputs.join(', ') || 'no dist/homebrew/*.rb'}, GoReleaser writes ${file}; make the input name that file`)
     }
   }
   return errors

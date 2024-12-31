@@ -27,3 +27,44 @@ test('every external action is pinned by full commit SHA, with its tag in a comm
   }
   assert.deepEqual(loose, [])
 })
+
+const workflow = (name) => readFileSync(join(github, 'workflows', name + '.yml'), 'utf8')
+const cd = workflow('cd')
+const hub = workflow('cd.hub')
+const doctor = workflow('doctor')
+const ci = workflow('ci')
+
+test('only a tag push can publish from cd, after the authenticated doctor', () => {
+  assert.match(cd, /preflight:\n    if: github.event_name == 'push'\n    uses: .\/.github\/workflows\/doctor.yml/)
+  assert.match(cd, /needs\.preflight\.result == 'success'/)
+  assert.match(cd, /args: .*github\.event_name == 'push'.*steps\.note\.outputs\.body-file.*--snapshot --clean --skip=publish/)
+  assert.match(cd, /RELEASE_TITLE: \$\{\{ steps\.note\.outputs\.title \}\}/)
+  assert.match(cd, /needs\.release\.result == 'success' && github\.event_name == 'push' && !contains\(github\.ref_name, '-'\)/)
+  assert.match(cd, /uses: .\/.github\/workflows\/cd\.hub\.yml/)
+  assert.match(doctor, /workflow_call:/)
+  assert.match(doctor, /command: check\s+token: \$\{\{ steps\.tap\.outputs\.token \}\}/)
+  assert.doesNotMatch(ci, /OCTOLAB_RELEASER/)
+})
+
+test('the same action checks, links and publishes each channel', () => {
+  for (const channel of ['brew', 'changelog']) {
+    const uses = new RegExp('uses: (octomation/' + channel + '-action@[a-f0-9]{40}).*\\n        with:\\n((?:          .+\\n)+)', 'g')
+    const steps = [ci, doctor, cd, hub].flatMap((text) => [...text.matchAll(uses)])
+    assert.equal(new Set(steps.map((m) => m[1])).size, 1, channel)
+    assert.deepEqual(steps.map((m) => m[2].match(/command: (\w+)/)?.[1]), ['check', 'check', 'link', 'publish'])
+    for (const [, , inputs] of steps) {
+      if (channel === 'brew') {
+        assert.match(inputs, /catalog-repository: octolab\/homebrew-tap/)
+        assert.match(inputs, /name: harness/)
+        if (!inputs.includes('command: check')) assert.match(inputs, /formula: dist\/homebrew\/Formula\/harness\.rb/)
+      } else {
+        assert.match(inputs, /note: docs\/changelog\/\{tag\}\.md/)
+        assert.match(inputs, /notes-url: https:\/\/harness\.octolab\.org\/changelog\/\{tag\}\//)
+      }
+      if (inputs.includes('command: publish')) assert.match(inputs, /links: \$\{\{ needs\.links\.outputs\.links \}\}/)
+    }
+  }
+  assert.match(hub, /fail-fast: false/)
+  assert.match(hub, /owner: octolab, repo: changelog/)
+  assert.match(hub, /owner: octopot, repo: kamil\.samigullin\.info/)
+})

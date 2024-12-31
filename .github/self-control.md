@@ -7,12 +7,15 @@ is proven or moved into an issue.
 
 ## Watch
 
-- [ ] **After the tap admission fix reaches main**, check a fresh Release
-  doctor run on that revision. The hub step must report that
-  `octolab/homebrew-tap` admits `lifeosm/harness` by ID `1475521890`
-  through `PUB_BREW`. A warning leaves this check open. On failure follow
-  [the tap checks](../AGENTS.md#a-hub-refused-the-publication). Rerunning
-  the original failure would test the old revision.
+- [ ] **After the Hugs migration reaches main**, check a fresh Release
+  doctor on the new commit. The authenticated brew check must pass and
+  report `harness: yours`. If it fails, check the App installation,
+  Variables permission, `PUB_BREW` and the tap's `ownership.yml`.
+- [ ] **On the next stable release**, verify that the tap records the
+  changelog link and both announcements include the Homebrew link.
+  Check the links job and the destination records. If a link is missing,
+  inspect the corresponding link step before the next tag. Published
+  announcements are frozen.
 
 - [ ] **On the released build, in a real terminal: what an emulator cannot
   show**, left from [HRNS-16](issues/HRNS-16.md), [HRNS-8](issues/HRNS-8.md),

@@ -35,7 +35,7 @@ builds:
 const cd = `jobs:
   brew:
     steps:
-      - uses: octomation/brew-action@v0.1.0
+      - uses: octomation/brew-action@v0.3.0
         with:
           token: \${{ steps.tap.outputs.token }}
           formula: dist/homebrew/Formula/harness.rb
@@ -62,4 +62,6 @@ test('once brew-action publishes, GoReleaser only writes the file it reads', () 
 
 test('this repository keeps the Formula for the brew job', () => {
   assert.deepEqual(checkBrews(), [])
+  const wrongPublish = cd + cd.replace('harness.rb', 'other.rb')
+  assert.match(checkBrews({ goreleaser: brews, cd: wrongPublish })[0], /other.rb/)
 })
