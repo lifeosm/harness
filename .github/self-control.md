@@ -7,10 +7,6 @@ is proven or moved into an issue.
 
 ## Watch
 
-- [ ] **After the Hugs migration reaches main**, check a fresh Release
-  doctor on the new commit. The authenticated brew check must pass and
-  report `harness: yours`. If it fails, check the App installation,
-  Variables permission, `PUB_BREW` and the tap's `ownership.yml`.
 - [ ] **On the next stable release**, verify that the tap records the
   changelog link and both announcements include the Homebrew link.
   Check the links job and the destination records. If a link is missing,
