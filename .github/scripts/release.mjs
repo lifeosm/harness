@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { HUBS, MANIFEST_PATH, admission, admitted, checkManifest, checkPng, checkSvg } from './hub-kit.mjs'
+import * as brew from './brew-gate.mjs'
 
 const SETTINGS = '.github/settings.json'
 const CD = '.github/workflows/cd.yml'
@@ -199,11 +200,8 @@ function render(tag, out) {
 
 // --- hubs --------------------------------------------------------------------
 
-// A stable release publishes to the OctoLab hubs through the octomation
-// actions cd.yml uses. A hub admits a publisher by an organization variable
-// PUB_<NAME> = "<name>=<owner>/<repo>" shared with it; the name is the
-// package's name in that hub: the input the action takes it from, or the
-// action's default, the repository name (hub-kit.mjs, CONTRACT.md §1).
+// The tap admits a repository by ID. The older hub-kit actions use a
+// package name and repository pair.
 const HUB_ACTIONS = {
   'octomation/skills-action': { hub: 'skills', input: 'tool' },
   'octomation/brew-action': { hub: 'tap', input: 'name' },
@@ -309,8 +307,50 @@ function hubRest(token) {
       throw new Error(`${method} ${path}: ${e.cause?.code || e.message}`)
     }
     if (res.status === 404) return null
-    if (!res.ok) throw Object.assign(new Error(`${method} ${path}: HTTP ${res.status}`), { status: res.status })
+    if (!res.ok) {
+      const limited = res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(await res.text()))
+      throw Object.assign(new Error(`${method} ${path}: HTTP ${res.status}`), { status: res.status, limited })
+    }
     return res.json()
+  }
+}
+
+// Use the same decision as publish. Preflight can defer a transient read
+// failure to publish, but a missing permission or a closed gate must stop it.
+async function tapAdmission(h, slug, token) {
+  let id = process.env.GITHUB_REPOSITORY_ID
+  if (!id && process.env.GITHUB_ACTIONS !== 'true') {
+    try { id = gh('api', `repos/${slug}`, '-q', '.id').trim() } catch { /* unavailable */ }
+  }
+  if (!brew.isId(id)) return { status: 'unverified', reason: `${h.repository}: cannot resolve the repository ID of ${slug}` }
+
+  const rest = hubRest(token)
+  const hub = h.repository
+  const gate = { variable: brew.VARIABLE, value: `${slug} by ID ${id}`, slug, id }
+  const refused = (reason) => ({ ...gate, status: 'refused', reason: `${hub}: ${reason}` })
+  const unverified = (reason) => ({ status: 'unverified', reason: `${hub}: ${reason}` })
+  try {
+    for (let page = 1; page <= 50; page++) {
+      const result = await rest('GET', `/repos/${hub}/actions/organization-variables?per_page=30&page=${page}`)
+      if (!result) return unverified('the organization variables are not readable (404)')
+      const entry = result.variables.find((v) => v.name === brew.VARIABLE)
+      if (entry) {
+        const { registry, error } = brew.registryOf(entry.value)
+        if (error) return refused(error)
+        const decision = brew.decide(registry, { repositoryId: id, repository: slug })
+        if (!decision.admitted) return refused(`PUB_BREW does not admit ${gate.value}`)
+        const warning = decision.stale ? `${hub}: PUB_BREW admits ID ${id} under a previous name` : null
+        return { ...gate, status: 'admitted', warning }
+      }
+      if (page * 30 >= result.total_count) return { ...refused('PUB_BREW is not shared with the tap'), missing: true }
+      if (!result.variables.length) break
+    }
+    return unverified('incomplete organization variable list')
+  } catch (err) {
+    if ([401, 403].includes(err.status) && !err.limited) {
+      return { status: 'forbidden', reason: `${hub}: the token cannot read the organization variables shared with the hub (${err.status}). Grant the App the repository permission Variables: read.` }
+    }
+    return unverified(err.status ? err.message : 'could not read the organization variables')
   }
 }
 
@@ -323,13 +363,15 @@ async function hubAdmission(hubs = hubsOf(), slug = repoSlug()) {
     const unverified = (reason) => results.push({ ...h, value, status: 'unverified', reason: `${h.repository}: ${reason}` })
     if (h.skip) results.push({ ...h, value, status: 'skipped', reason: `${h.repository}: ${h.skip}` })
     else if (!slug) unverified('cannot resolve this repository; set GITHUB_REPOSITORY or the origin remote')
-    else if (!h.name) unverified(`${CD}:${h.line} computes the name; ${h.action} checks it when it publishes`)
+    else if (!h.name && h.hub !== 'tap') unverified(`${CD}:${h.line} computes the name; ${h.action} checks it when it publishes`)
     else {
       const token = hubToken(h.hub)
       if (!token) {
         unverified(process.env.GITHUB_ACTIONS === 'true'
           ? `no token: HUB_TOKEN_${h.hub.toUpperCase()} is empty in this step, the Releaser App credentials are not available to it`
           : 'no token: gh is not logged in; run: gh auth login')
+      } else if (h.hub === 'tap') {
+        results.push({ ...h, ...(await tapAdmission(h, slug, token)) })
       } else {
         results.push({ ...h, value, ...(await admitted({ rest: hubRest(token), hub: h.repository, name: h.name, repository: slug })) })
       }
@@ -348,6 +390,22 @@ function orgVariable(org, name) {
   }
 }
 
+// Only suggest a first registration on a confirmed 404. Never replace an
+// unreadable or malformed registry. A PATCH leaves the other publishers and
+// the selection of repositories intact.
+function tapFix(r, read) {
+  const opts = { catalog: r.repository, repository: r.slug }
+  const current = read(r.repository.split('/')[0], brew.VARIABLE)
+  if (current === undefined) return []
+  if (current === null) return [brew.registration({ ...opts, first: true })]
+  const { registry } = brew.registryOf(current.value)
+  if (!registry) return []
+  const calls = []
+  if (!Object.hasOwn(registry, r.id)) calls.push(brew.registration(opts))
+  if (r.missing) calls.push(brew.sharing(opts))
+  return calls
+}
+
 // The gh api calls that admit this repository where a hub refused it. The
 // variable PUB_<NAME> is read first with the owner's gh: absent, it is
 // created; holding this pair, it is only opened to the hubs; holding another
@@ -356,7 +414,12 @@ function orgVariable(org, name) {
 // the value decides, so any free PUB_* name admits.
 function hubFix(results, read = orgVariable) {
   const groups = new Map()
+  const commands = []
   for (const r of results.filter((x) => x.status === 'refused')) {
+    if (r.hub === 'tap') {
+      commands.push(...tapFix(r, read))
+      continue
+    }
     const org = r.repository.split('/')[0]
     const key = `${org} ${r.variable} ${r.value}`
     if (!groups.has(key)) groups.set(key, { org, variable: r.variable, value: r.value, hubs: [] })
@@ -376,7 +439,7 @@ function hubFix(results, read = orgVariable) {
     if (!current) creates.push(`gh api -X POST orgs/${org}/actions/variables -f name=${name} -f value=${value} -f visibility=selected`)
     for (const hub of hubs) opens.push(`gh api -X PUT orgs/${org}/actions/variables/${name}/repositories/$(gh api repos/${hub} -q .id)`)
   }
-  return [...creates, ...opens]
+  return [...commands, ...creates, ...opens]
 }
 
 // The manifest the actions read at the release tag: valid, with an icon and a
@@ -429,6 +492,7 @@ async function hubs(opts) {
   card.errors.forEach(error)
   const prerelease = Boolean(opts.tag?.includes('-'))
   for (const r of results) {
+    if (r.warning) warn(r.warning)
     if (r.status === 'admitted') console.log(`hubs: ${r.repository} admits ${r.value} (${r.variable})`)
     else if (r.status === 'skipped') console.log(`hubs: ${r.reason}`)
     else if (['refused', 'forbidden'].includes(r.status) && !prerelease) error(r.reason)

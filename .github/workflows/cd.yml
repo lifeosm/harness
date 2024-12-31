@@ -52,10 +52,9 @@ jobs:
           owner: ${{ steps.preflight.outputs.tap-owner }}
           repositories: ${{ steps.preflight.outputs.tap-name }}
       # the tap admits this repository through the organization variable
-      # PUB_HARNESS, and .github/card.json is valid; a refusal names the
-      # variable and the calls that open it, see "A hub refused the
-      # publication" in AGENTS.md, and a token that cannot read the gate (the
-      # App without Variables: read) fails too. A tap that cannot be asked is
+      # PUB_BREW by repository ID. Check .github/card.json too. See
+      # "A hub refused the publication" in AGENTS.md. A token without
+      # Variables: read fails too. A tap that cannot be asked is
       # a warning: brew-action asks again before it writes
       - name: Check the hub admission
         env:
@@ -164,6 +163,8 @@ jobs:
         uses: octomation/brew-action@0a5df22ca9608a76a20a15f7a73294629a96e519 # v0.3.0
         with:
           token: ${{ steps.tap.outputs.token }}
+          catalog-repository: octolab/homebrew-tap
+          tag: ${{ github.ref_name }}
           formula: dist/homebrew/Formula/harness.rb
 
   # announces a stable release on kamil.samigullin.info: the action reads the

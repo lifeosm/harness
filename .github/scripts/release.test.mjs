@@ -113,7 +113,7 @@ const HUB_CD = `jobs:
   brew:
     steps:
       - name: Publish the Formula to the tap
-        uses: octomation/brew-action@v0.1.0
+        uses: octomation/brew-action@v0.3.0
         with:
           token: \${{ steps.tap.outputs.token }}
           formula: dist/homebrew/Formula/harness.rb
@@ -150,10 +150,12 @@ async function hubsFixture(fn) {
     seen.push(`${req.headers.authorization} ${url.pathname}`)
     const hub = url.pathname.match(/^\/repos\/([^/]+\/[^/]+)\/actions\/organization-variables$/)?.[1]
     const answer = hub && shared[hub]
+    if (answer === 'limited') { res.writeHead(403, { 'x-ratelimit-remaining': '0' }); return res.end('{}') }
     if (typeof answer === 'number') { res.writeHead(answer); return res.end('{}') }
     if (!answer || req.headers.authorization !== `Bearer token-${hub.split('/')[1]}`) { res.writeHead(404); return res.end('{}') }
     res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ total_count: answer.length, variables: answer }))
+    const offset = (Number(url.searchParams.get('page')) - 1) * 30
+    res.end(JSON.stringify({ total_count: answer.length, variables: answer.slice(offset, offset + 30) }))
   })
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
   // a fake gh: the token in gh-token, the organization variables in
@@ -165,6 +167,7 @@ const fs = require('fs')
 const [, , a, b] = process.argv
 const at = (f) => require('path').join(${JSON.stringify(cwd)}, f)
 if (a === 'auth' && b === 'token' && fs.existsSync(at('gh-token'))) { process.stdout.write(fs.readFileSync(at('gh-token'))); process.exit(0) }
+if (a === 'api' && b === 'repos/lifeosm/harness') { process.stdout.write('1475521890'); process.exit(0) }
 const prefix = 'orgs/octolab/actions/variables/'
 const name = a === 'api' && b.startsWith(prefix) ? b.slice(prefix.length) : null
 const vars = fs.existsSync(at('org-variables.json')) ? JSON.parse(fs.readFileSync(at('org-variables.json'), 'utf8')) : {}
@@ -173,7 +176,7 @@ process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1)
 `)
   chmodSync(join(bin, 'gh'), 0o755)
   const env = {
-    ...process.env, GITHUB_REPOSITORY: 'lifeosm/harness', GITHUB_ACTIONS: 'true',
+    ...process.env, GITHUB_REPOSITORY: 'lifeosm/harness', GITHUB_REPOSITORY_ID: '1475521890', GITHUB_ACTIONS: 'true',
     GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, PATH: `${bin}:${process.env.PATH}`,
     HUB_TOKEN_TAP: 'token-homebrew-tap', HUB_TOKEN_SKILLS: 'token-skills', HUB_TOKEN_VANITY: 'token-vanity', HUB_TOKEN_INSTALL: 'token-install',
   }
@@ -198,31 +201,34 @@ process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1)
   }
 }
 
+const brew = (value) => [{ name: 'PUB_BREW', value }]
+const BREW = brew('{"1475521890":"lifeosm/harness"}')
 const PUB = [{ name: 'PUB_HARNESS', value: 'harness=lifeosm/harness' }]
 
 test('hubs finds the hubs of cd.yml and checks the admission of each with its token', () => hubsFixture(async ({ cwd, run, shared, seen }) => {
-  Object.assign(shared, { 'octolab/homebrew-tap': PUB, 'octolab/skills': PUB, 'octolab/vanity': PUB, 'octolab/install': PUB })
+  Object.assign(shared, { 'octolab/homebrew-tap': BREW, 'octolab/skills': PUB, 'octolab/vanity': PUB, 'octolab/install': PUB })
   const ok = await run(['hubs'])
   assert.equal(ok.status, 0, ok.stderr)
   assert.equal(ok.stderr, '')
-  for (const hub of ['homebrew-tap', 'skills', 'vanity', 'install']) {
+  assert.match(ok.stdout, /homebrew-tap admits lifeosm\/harness by ID 1475521890/)
+  for (const hub of ['skills', 'vanity', 'install']) {
     assert.match(ok.stdout, new RegExp(`hubs: octolab/${hub} admits harness=lifeosm/harness \\(PUB_HARNESS\\)`))
     assert.ok(seen.includes(`Bearer token-${hub} /repos/octolab/${hub}/actions/organization-variables`), hub)
   }
 
   // a refusal names the variable and both calls; --fix prints only the calls
-  shared['octolab/homebrew-tap'] = []
+  shared['octolab/skills'] = []
   shared['octolab/install'] = [{ name: 'PUB_OTHER', value: 'harness=someone/else' }]
   const refused = await run(['hubs'])
   assert.equal(refused.status, 1)
-  assert.match(refused.stderr, /::error title=Hubs::octolab\/homebrew-tap does not admit harness=lifeosm\/harness/)
+  assert.match(refused.stderr, /::error title=Hubs::octolab\/skills does not admit harness=lifeosm\/harness/)
   assert.match(refused.stderr, /gh api -X POST orgs\/octolab\/actions\/variables -f name=PUB_HARNESS/)
   assert.match(refused.stderr, /octolab\/install does not admit/)
   assert.match(refused.stderr, /hubs --fix prints the calls; run them only with the owner's OK/)
   // a prerelease publishes to no hub: a refusal only warns there
   const rc = await run(['hubs', '--tag', 'v9.9.9-rc1'])
   assert.equal(rc.status, 0, rc.stderr)
-  assert.match(rc.stderr, /::warning title=Hubs::octolab\/homebrew-tap does not admit harness=lifeosm\/harness\..* v9\.9\.9-rc1 is a prerelease and publishes to no hub/)
+  assert.match(rc.stderr, /::warning title=Hubs::octolab\/skills does not admit harness=lifeosm\/harness\..* v9\.9\.9-rc1 is a prerelease and publishes to no hub/)
   assert.doesNotMatch(rc.stderr, /::error/)
   assert.equal((await run(['hubs', '--tag', 'v9.9.9'])).status, 1)
   // --fix prints only the calls, after reading the variable with the owner's
@@ -236,18 +242,18 @@ test('hubs finds the hubs of cd.yml and checks the admission of each with its to
   }
   const post = (name) => `gh api -X POST orgs/octolab/actions/variables -f name=${name} -f value=harness=lifeosm/harness -f visibility=selected`
   const put = (name, hub) => `gh api -X PUT orgs/octolab/actions/variables/${name}/repositories/$(gh api repos/octolab/${hub} -q .id)`
-  assert.deepEqual(await fix({}), [post('PUB_HARNESS'), put('PUB_HARNESS', 'homebrew-tap'), put('PUB_HARNESS', 'install')])
-  assert.deepEqual(await fix({ PUB_HARNESS: 'Harness=lifeosm/Harness' }), [put('PUB_HARNESS', 'homebrew-tap'), put('PUB_HARNESS', 'install')])
+  assert.deepEqual(await fix({}), [post('PUB_HARNESS'), put('PUB_HARNESS', 'skills'), put('PUB_HARNESS', 'install')])
+  assert.deepEqual(await fix({ PUB_HARNESS: 'Harness=lifeosm/Harness' }), [put('PUB_HARNESS', 'skills'), put('PUB_HARNESS', 'install')])
   assert.deepEqual(await fix({ PUB_HARNESS: 'harness=someone/else' }),
-    [post('PUB_HARNESS__LIFEOSM'), put('PUB_HARNESS__LIFEOSM', 'homebrew-tap'), put('PUB_HARNESS__LIFEOSM', 'install')])
+    [post('PUB_HARNESS__LIFEOSM'), put('PUB_HARNESS__LIFEOSM', 'skills'), put('PUB_HARNESS__LIFEOSM', 'install')])
   assert.deepEqual(await fix({ PUB_HARNESS: 'harness=someone/else', PUB_HARNESS__LIFEOSM: 'harness=lifeosm/harness' }),
-    [put('PUB_HARNESS__LIFEOSM', 'homebrew-tap'), put('PUB_HARNESS__LIFEOSM', 'install')])
+    [put('PUB_HARNESS__LIFEOSM', 'skills'), put('PUB_HARNESS__LIFEOSM', 'install')])
   assert.deepEqual(await fix({ PUB_HARNESS: 'harness=someone/else', PUB_HARNESS__LIFEOSM: 'harness=lifeosm/fork' }),
-    [post('PUB_HARNESS__LIFEOSM_2'), put('PUB_HARNESS__LIFEOSM_2', 'homebrew-tap'), put('PUB_HARNESS__LIFEOSM_2', 'install')])
+    [post('PUB_HARNESS__LIFEOSM_2'), put('PUB_HARNESS__LIFEOSM_2', 'skills'), put('PUB_HARNESS__LIFEOSM_2', 'install')])
 
   // a token that cannot read the gate fails a stable tag with the reason and
   // only warns on a prerelease; an outage or a missing token is a warning
-  Object.assign(shared, { 'octolab/homebrew-tap': 403, 'octolab/install': 500 })
+  Object.assign(shared, { 'octolab/homebrew-tap': 403, 'octolab/install': 500, 'octolab/skills': PUB })
   const forbidden = await run(['hubs', '--tag', 'v9.9.9'], { HUB_TOKEN_SKILLS: '' })
   assert.equal(forbidden.status, 1)
   assert.match(forbidden.stderr, /::error title=Hubs::octolab\/homebrew-tap: the token cannot read the organization variables shared with the hub \(403\)\. Grant the App the repository permission Variables: read/)
@@ -260,12 +266,12 @@ test('hubs finds the hubs of cd.yml and checks the admission of each with its to
   const unverified = await run(['hubs'], { HUB_TOKEN_SKILLS: '' })
   assert.equal(unverified.status, 0, unverified.stderr)
   assert.doesNotMatch(unverified.stderr, /::error/)
-  assert.match(unverified.stderr, /octolab\/homebrew-tap: .*HTTP 429; octomation\/brew-action@v0\.1\.0 checks the admission again/)
+  assert.match(unverified.stderr, /octolab\/homebrew-tap: .*HTTP 429; octomation\/brew-action@v0\.3\.0 checks the admission again/)
   assert.equal((await run(['hubs', '--fix'])).stdout, '')
 
   // the names: inputs, the Formula file, the repository name; a computed name
   // and a module outside go.octolab.org are not asked
-  Object.assign(shared, { 'octolab/homebrew-tap': [{ name: 'PUB_SUSHI', value: 'sushi=lifeosm/harness' }] })
+  shared['octolab/homebrew-tap'] = BREW
   writeFileSync(join(cwd, '.github/workflows/cd.yml'), HUB_CD
     .replace('dist/homebrew/Formula/harness.rb', 'dist/homebrew/Casks/sushi.rb')
     .replace('tool: harness', 'tool: ${{ inputs.tool }}')
@@ -274,19 +280,19 @@ test('hubs finds the hubs of cd.yml and checks the admission of each with its to
   shared['octolab/install-staging'] = []
   const names = await run(['hubs'], { HUB_TOKEN_INSTALL: 'token-install-staging' })
   assert.equal(names.status, 1)
-  assert.match(names.stdout, /octolab\/homebrew-tap admits sushi=lifeosm\/harness \(PUB_SUSHI\)/)
+  assert.match(names.stdout, /octolab\/homebrew-tap admits lifeosm\/harness by ID 1475521890 \(PUB_BREW\)/)
   assert.match(names.stderr, /octolab\/skills: \.github\/workflows\/cd\.yml:\d+ computes the name/)
   assert.match(names.stdout, /octolab\/vanity: github\.com\/lifeosm\/harness is outside go\.octolab\.org/)
   assert.match(names.stderr, /octolab\/install-staging does not admit harness=lifeosm\/harness/)
 }))
 
 test('hubs asks with the local gh outside Actions and checks the card', () => hubsFixture(async ({ cwd, run, shared, seen }) => {
-  Object.assign(shared, { 'octolab/homebrew-tap': PUB, 'octolab/skills': PUB, 'octolab/vanity': PUB, 'octolab/install': PUB })
+  Object.assign(shared, { 'octolab/homebrew-tap': BREW, 'octolab/skills': PUB, 'octolab/vanity': PUB, 'octolab/install': PUB })
   writeFileSync(join(cwd, 'gh-token'), 'token-skills\n')
   const local = await run(['hubs'], { GITHUB_ACTIONS: '', HUB_TOKEN_TAP: '', HUB_TOKEN_SKILLS: '', HUB_TOKEN_VANITY: '', HUB_TOKEN_INSTALL: '' })
   assert.equal(local.status, 0, local.stderr)
   assert.match(local.stdout, /octolab\/skills admits harness=lifeosm\/harness/)
-  assert.match(local.stderr, /hubs: warning: octolab\/homebrew-tap: the organization variables are not readable \(404\); octomation\/brew-action@v0\.1\.0 checks/)
+  assert.match(local.stderr, /hubs: warning: octolab\/homebrew-tap: the organization variables are not readable \(404\); octomation\/brew-action@v0\.3\.0 checks/)
   assert.ok(seen.includes('Bearer token-skills /repos/octolab/install/actions/organization-variables'))
 
   const card = join(cwd, '.github/card.json')
@@ -303,28 +309,67 @@ test('hubs asks with the local gh outside Actions and checks the card', () => hu
   assert.equal((await run(['hubs'])).stdout, 'hubs: .github/workflows/cd.yml publishes to no hub\n')
 }))
 
-// The real cd.yml: harness publishes to the tap alone, under its own name,
-// so one variable PUB_HARNESS opens it.
-test('the cd.yml of this repository asks the tap alone to admit harness', () => hubsFixture(async ({ cwd, run, shared, seen }) => {
-  copyFileSync(join(root, '.github/workflows/cd.yml'), join(cwd, '.github/workflows/cd.yml'))
-  shared['octolab/homebrew-tap'] = PUB
+test('the release and doctor use the repository ID shared with the tap', () => hubsFixture(async ({ cwd, run, shared, seen }) => {
+  const cd = readFileSync(join(root, '.github/workflows/cd.yml'), 'utf8')
+  const publish = cd.match(/uses: octomation\/brew-action@[^\n]+\n        with:\n(?:          .*\n)+/)?.[0]
+  assert.ok(publish)
+  assert.match(publish, /catalog-repository: octolab\/homebrew-tap\n/)
+  assert.match(publish, /tag: \$\{\{ github.ref_name \}\}/)
+  writeFileSync(join(cwd, '.github/workflows/cd.yml'), cd)
+  const tap = 'octolab/homebrew-tap'
+  shared[tap] = BREW
   const ok = await run(['hubs', '--tag', 'v0.2.3'])
   assert.equal(ok.status, 0, ok.stderr)
   assert.equal(ok.stderr, '')
-  assert.equal(ok.stdout, 'hubs: octolab/homebrew-tap admits harness=lifeosm/harness (PUB_HARNESS)\n')
+  assert.equal(ok.stdout, 'hubs: octolab/homebrew-tap admits lifeosm/harness by ID 1475521890 (PUB_BREW)\n')
   assert.deepEqual(seen, ['Bearer token-homebrew-tap /repos/octolab/homebrew-tap/actions/organization-variables'])
+  assert.equal((await run(['hubs', '--fix'])).stdout, '')
 
-  shared['octolab/homebrew-tap'] = []
-  assert.equal((await run(['hubs', '--tag', 'v0.2.3'])).status, 1)
-  assert.equal((await run(['hubs', '--fix'])).stdout, [
-    'gh api -X POST orgs/octolab/actions/variables -f name=PUB_HARNESS -f value=harness=lifeosm/harness -f visibility=selected',
-    'gh api -X PUT orgs/octolab/actions/variables/PUB_HARNESS/repositories/$(gh api repos/octolab/homebrew-tap -q .id)',
-    '',
-  ].join('\n'))
+  writeFileSync(join(cwd, 'gh-token'), 'token-homebrew-tap\n')
+  const local = await run(['hubs'], { GITHUB_ACTIONS: '', GITHUB_REPOSITORY_ID: '', HUB_TOKEN_TAP: '' })
+  assert.equal(local.stdout, ok.stdout)
+  assert.equal(local.stderr, '')
 
-  // the preflight token cannot read the gate: the App lacks Variables: read
-  shared['octolab/homebrew-tap'] = 403
-  const forbidden = await run(['hubs', '--tag', 'v0.2.3'])
-  assert.equal(forbidden.status, 1)
-  assert.match(forbidden.stderr, /::error title=Hubs::octolab\/homebrew-tap: the token cannot read the organization variables shared with the hub \(403\)/)
+  shared[tap] = Array(30).fill(PUB[0]).concat(BREW)
+  assert.equal((await run(['hubs'])).stdout, ok.stdout)
+  shared[tap] = 'limited'
+  const limited = await run(['hubs'])
+  assert.equal(limited.status, 0)
+  assert.match(limited.stderr, /::warning .*HTTP 403/)
+  shared[tap] = brew('{"1475521890":"former/name"}')
+  const moved = await run(['hubs'])
+  assert.equal(moved.status, 0)
+  assert.match(moved.stderr, /previous name/)
+  shared[tap] = brew('{"42":"lifeosm/harness"}')
+  assert.equal((await run(['hubs'])).status, 1)
+  assert.equal((await run(['hubs', '--tag', 'v1.0.0-rc1'])).status, 0)
+  shared[tap] = PUB
+  assert.equal((await run(['hubs'])).status, 1)
+
+  for (const bad of ['private-data', '[]', '{"harness":1475521890}', '{"1475521890":"lifeosm/harness","2":"private-data"}']) {
+    shared[tap] = brew(bad)
+    const result = await run(['hubs'])
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /PUB_BREW/)
+    assert.doesNotMatch(result.stderr, /private-data/)
+  }
+}))
+
+test('tap fixes preserve the registry and distinguish membership from sharing', () => hubsFixture(async ({ cwd, run, shared }) => {
+  copyFileSync(join(root, '.github/workflows/cd.yml'), join(cwd, '.github/workflows/cd.yml'))
+  const tap = 'octolab/homebrew-tap'
+  const fix = async (variables) => {
+    writeFileSync(join(cwd, 'org-variables.json'), JSON.stringify(variables))
+    const result = await run(['hubs', '--fix'])
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout
+  }
+  shared[tap] = []
+  assert.match(await fix({}), /HTTP 404.*gh variable set PUB_BREW --org octolab --visibility selected --repos homebrew-tap/)
+  assert.equal(await fix({ PUB_BREW: BREW[0].value }), 'gh api -X PUT orgs/octolab/actions/variables/PUB_BREW/repositories/$(gh api repos/octolab/homebrew-tap -q .id)\n')
+  shared[tap] = brew('{"1":"other/project"}')
+  const patch = await fix({ PUB_BREW: shared[tap][0].value })
+  assert.match(patch, /gh variable get PUB_BREW.*\. \+ .*gh api -X PATCH orgs\/octolab\/actions\/variables\/PUB_BREW/)
+  assert.doesNotMatch(patch, /PUT|POST|PUB_HARNESS/)
+  assert.equal(await fix({ PUB_BREW: 'broken' }), '')
 }))
