@@ -79,6 +79,12 @@ test('the same action checks, links and publishes each channel', () => {
       } else {
         assert.match(inputs, /note: docs\/changelog\/\{tag\}\.md/)
         assert.match(inputs, /notes-url: https:\/\/harness\.octolab\.org\/changelog\/\{tag\}\//)
+        if (inputs.includes('command: check')) {
+          assert.match(inputs, /event-file: \$\{\{ github\.event_path \}\}/)
+          assert.doesNotMatch(inputs, /catalog-repository:|^\s*token:|^\s*dry-run:|^\s*links:|^\s*link-file:/m)
+        } else {
+          assert.match(inputs, /catalog-repository: /)
+        }
       }
       if (inputs.includes('command: publish')) assert.match(inputs, /links: \$\{\{ needs\.links\.outputs\.links \}\}/)
     }
