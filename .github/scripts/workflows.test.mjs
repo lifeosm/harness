@@ -42,7 +42,18 @@ test('only a tag push can publish from cd, after the authenticated doctor', () =
   assert.match(cd, /needs\.release\.result == 'success' && github\.event_name == 'push' && !contains\(github\.ref_name, '-'\)/)
   assert.match(cd, /uses: .\/.github\/workflows\/cd\.hub\.yml/)
   assert.match(doctor, /workflow_call:/)
-  assert.match(doctor, /command: check\s+token: \$\{\{ steps\.tap\.outputs\.token \}\}/)
+  assert.match(doctor, /owner: octolab\s+repositories: homebrew-tap/)
+  assert.match(doctor, /owner: octolab\s+repositories: changelog/)
+  assert.match(doctor, /owner: octopot\s+repositories: kamil\.samigullin\.info/)
+  assert.match(doctor, /gh api --paginate[\s\S]*repos\/\$catalog\/actions\/organization-variables\?per_page=100/)
+  assert.match(doctor, /check_admission octolab\/homebrew-tap PUB_BREW "\$BREW_TOKEN"/)
+  assert.match(doctor, /check_admission octolab\/changelog PUB_CHANGELOG "\$CHANGELOG_TOKEN"/)
+  assert.match(doctor, /check_admission octopot\/kamil\.samigullin\.info PUB_CHANGELOG "\$PERSONAL_TOKEN"/)
+  assert.match(doctor, /check_ownership octolab\/homebrew-tap harness "\$BREW_TOKEN"/)
+  assert.match(doctor, /check_ownership octolab\/changelog harness "\$CHANGELOG_TOKEN"/)
+  assert.match(doctor, /check_ownership octopot\/kamil\.samigullin\.info harness "\$PERSONAL_TOKEN"/)
+  assert.match(doctor, /stale\)\s+printf '::error title=%s::/)
+  assert.doesNotMatch(doctor, /octomation\/brew-action@/)
   assert.doesNotMatch(ci, /OCTOLAB_RELEASER/)
 })
 
@@ -51,12 +62,20 @@ test('the same action checks, links and publishes each channel', () => {
     const uses = new RegExp('uses: (octomation/' + channel + '-action@[a-f0-9]{40}).*\\n        with:\\n((?:          .+\\n)+)', 'g')
     const steps = [ci, doctor, cd, hub].flatMap((text) => [...text.matchAll(uses)])
     assert.equal(new Set(steps.map((m) => m[1])).size, 1, channel)
-    assert.deepEqual(steps.map((m) => m[2].match(/command: (\w+)/)?.[1]), ['check', 'check', 'link', 'publish'])
+    assert.deepEqual(
+      steps.map((m) => m[2].match(/command: (\w+)/)?.[1]),
+      channel === 'brew' ? ['check', 'link', 'publish'] : ['check', 'check', 'link', 'publish'],
+    )
     for (const [, , inputs] of steps) {
       if (channel === 'brew') {
-        assert.match(inputs, /catalog-repository: octolab\/homebrew-tap/)
         assert.match(inputs, /name: harness/)
-        if (!inputs.includes('command: check')) assert.match(inputs, /formula: dist\/homebrew\/Formula\/harness\.rb/)
+        if (inputs.includes('command: check')) {
+          assert.match(inputs, /event-file: \$\{\{ github\.event_path \}\}/)
+          assert.doesNotMatch(inputs, /catalog-repository:|^\s*token:/m)
+        } else {
+          assert.match(inputs, /catalog-repository: octolab\/homebrew-tap/)
+          assert.match(inputs, /formula: dist\/homebrew\/Formula\/harness\.rb/)
+        }
       } else {
         assert.match(inputs, /note: docs\/changelog\/\{tag\}\.md/)
         assert.match(inputs, /notes-url: https:\/\/harness\.octolab\.org\/changelog\/\{tag\}\//)

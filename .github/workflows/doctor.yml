@@ -23,23 +23,170 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Keep the App's Variables: read permission for PUB_BREW.
+      # Tokens inherit the App installation permissions, including Variables: read.
+      # Check each publishing destination independently so a removed installation shows up.
       - name: Mint the tap token
-        id: tap
+        id: brew
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
           private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
           owner: octolab
           repositories: homebrew-tap
-      - name: Check the tap and the Formula
-        uses: octomation/brew-action@0a5df22ca9608a76a20a15f7a73294629a96e519 # v0.3.0
+      - name: Mint the changelog token
+        id: changelog
+        if: ${{ !cancelled() }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          command: check
-          token: ${{ steps.tap.outputs.token }}
-          catalog-repository: octolab/homebrew-tap
-          name: harness
+          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+          owner: octolab
+          repositories: changelog
+      - name: Mint the personal changelog token
+        id: personal
+        if: ${{ !cancelled() }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+          owner: octopot
+          repositories: kamil.samigullin.info
+      - name: Verify channel admission and ownership
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          BREW_TOKEN: ${{ steps.brew.outputs.token }}
+          CHANGELOG_TOKEN: ${{ steps.changelog.outputs.token }}
+          PERSONAL_TOKEN: ${{ steps.personal.outputs.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${GITHUB_REPOSITORY_ID:-}" =~ ^[1-9][0-9]*$ ]] || [[ -z "${GITHUB_REPOSITORY:-}" ]]; then
+            printf '::error::GITHUB_REPOSITORY_ID and GITHUB_REPOSITORY must be set\n'
+            exit 1
+          fi
+
+          check_admission() {
+            local catalog=$1 variable=$2 token=$3 status
+            if [[ -z "$token" ]]; then
+              printf '::error::%s: no App token to verify %s\n' "$catalog" "$variable"
+              return 1
+            fi
+            if ! status=$(GH_TOKEN="$token" gh api --paginate \
+              "repos/$catalog/actions/organization-variables?per_page=100" 2>/dev/null \
+              | jq -sr --arg variable "$variable" --arg id "$GITHUB_REPOSITORY_ID" \
+                --arg repository "$GITHUB_REPOSITORY" '
+                if length == 0 or (all(type == "object" and (.variables | type) == "array") | not) then
+                  error("unreadable")
+                else
+                  [.[].variables[] | select(.name == $variable)] | first as $v
+                  | if $v == null then "missing"
+                    else
+                      ($v.value | if type == "string" then (try fromjson catch null) else null end) as $reg
+                      | if ($reg | type) != "object" then "invalid"
+                        elif (($reg | keys) | all(test("^[1-9][0-9]*$"))) | not then "invalid"
+                        elif (($reg | [.[]]) | all(type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))) | not then "invalid"
+                        elif ($reg | has($id)) | not then "denied"
+                        elif ($reg[$id] | ascii_downcase) == ($repository | ascii_downcase) then "ok"
+                        else "stale"
+                        end
+                    end
+                end
+              ' 2>/dev/null); then
+              printf '::error::%s: could not read %s with the App token\n' "$catalog" "$variable"
+              return 1
+            fi
+            case "$status" in
+              ok)
+                printf '%s: admission verified via %s\n' "$catalog" "$variable"
+                ;;
+              stale)
+                printf '::error title=%s::%s admits repository %s under a stale owner/repo label (expected %s); update the label in %s\n' \
+                  "$variable" "$catalog" "$GITHUB_REPOSITORY_ID" "$GITHUB_REPOSITORY" "$variable"
+                return 1
+                ;;
+              missing)
+                printf '::error::%s has no %s shared with it\n' "$catalog" "$variable"
+                return 1
+                ;;
+              invalid)
+                printf '::error::%s: %s is not a valid {"<repository id>": "owner/repo"} registry\n' "$catalog" "$variable"
+                return 1
+                ;;
+              denied)
+                printf '::error::%s does not admit %s (id %s) through %s\n' \
+                  "$catalog" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY_ID" "$variable"
+                return 1
+                ;;
+              *)
+                printf '::error::%s: could not verify %s\n' "$catalog" "$variable"
+                return 1
+                ;;
+            esac
+          }
+
+          check_ownership() {
+            local catalog=$1 name=$2 token=$3 status
+            if [[ -z "$token" ]]; then
+              printf '::error::%s: no App token to verify ownership.yml\n' "$catalog"
+              return 1
+            fi
+            if ! status=$(GH_TOKEN="$token" gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/$catalog/contents/ownership.yml" 2>/dev/null \
+              | jq -Rsr --arg name "$name" --arg id "$GITHUB_REPOSITORY_ID" \
+                --arg repository "$GITHUB_REPOSITORY" '
+                def line_re: "^(?<name>[^:\\s\"\\x27{}]+): \\{\"(?<id>[1-9][0-9]*)\": \"(?<label>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\"\\}$";
+                if . == "" then "free"
+                elif (endswith("\n") | not) then "invalid"
+                else
+                  (rtrimstr("\n") | split("\n")
+                    | map(if test(line_re) then capture(line_re) else null end)) as $rows
+                  | if ($rows | any(. == null)) then "invalid"
+                    elif ($rows | map(.name) | . != unique) then "invalid"
+                    else
+                      ($rows | map(select(.name == $name)) | first) as $e
+                      | if $e == null then "free"
+                        elif $e.id != $id then "held"
+                        elif $e.label == $repository then "ok"
+                        else "stale"
+                        end
+                    end
+                end
+              ' 2>/dev/null); then
+              printf '::error::%s: could not read ownership.yml with the App token\n' "$catalog"
+              return 1
+            fi
+            case "$status" in
+              ok)
+                printf '%s: ownership of %s verified in ownership.yml\n' "$catalog" "$name"
+                ;;
+              stale)
+                printf '::warning::%s holds %s for %s by repository id in ownership.yml, but its label is stale; the next publication updates it\n' \
+                  "$catalog" "$name" "$GITHUB_REPOSITORY"
+                ;;
+              free)
+                printf '::warning::%s: %s is free in ownership.yml (the first publication claims it)\n' "$catalog" "$name"
+                ;;
+              held)
+                printf '::error::%s: ownership.yml holds %s for another repository (not id %s)\n' \
+                  "$catalog" "$name" "$GITHUB_REPOSITORY_ID"
+                return 1
+                ;;
+              invalid)
+                printf '::error::%s: ownership.yml is not in the expected <name>: {"<repository id>": "owner/repo"} format\n' "$catalog"
+                return 1
+                ;;
+              *)
+                printf '::error::%s: could not verify ownership.yml\n' "$catalog"
+                return 1
+                ;;
+            esac
+          }
+
+          failed=0
+          check_admission octolab/homebrew-tap PUB_BREW "$BREW_TOKEN" || failed=1
+          check_ownership octolab/homebrew-tap harness "$BREW_TOKEN" || failed=1
+          check_admission octolab/changelog PUB_CHANGELOG "$CHANGELOG_TOKEN" || failed=1
+          check_ownership octolab/changelog harness "$CHANGELOG_TOKEN" || failed=1
+          check_admission octopot/kamil.samigullin.info PUB_CHANGELOG "$PERSONAL_TOKEN" || failed=1
+          check_ownership octopot/kamil.samigullin.info harness "$PERSONAL_TOKEN" || failed=1
+          exit "$failed"

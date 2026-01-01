@@ -78,10 +78,10 @@ jobs:
       # hub:check:brew v1
       - name: Check brew
         if: ${{ !cancelled() }}
-        uses: octomation/brew-action@0a5df22ca9608a76a20a15f7a73294629a96e519 # v0.3.0
+        uses: octomation/brew-action@02c3a4ad112c73337c400a738c0672d131683615 # v0.5.0
         with:
           command: check
-          catalog-repository: octolab/homebrew-tap
+          event-file: ${{ github.event_path }}
           name: harness
       # /hub:check:brew
       # hub:check:changelog v1
