@@ -112,4 +112,13 @@ jobs:
           note: docs/changelog/{tag}.md
           notes-url: https://harness.octolab.org/changelog/{tag}/
       # /hub:check:changelog
+      # hub:check:install v1
+      - name: Check install
+        if: ${{ !cancelled() }}
+        uses: octomation/install-action@c1f6e7e84fda32832e4e9ea0ec20ddca15bcd870 # v0.6.0
+        with:
+          command: check
+          event-file: ${{ github.event_path }}
+          version-command: harness --version
+      # /hub:check:install
       # hub:check end

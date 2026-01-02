@@ -33,6 +33,15 @@ jobs:
           private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
           owner: octolab
           repositories: homebrew-tap
+      - name: Mint the install token
+        id: install
+        if: ${{ !cancelled() }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.OCTOLAB_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
+          owner: octolab
+          repositories: install
       - name: Mint the changelog token
         id: changelog
         if: ${{ !cancelled() }}
@@ -56,6 +65,7 @@ jobs:
         shell: bash
         env:
           BREW_TOKEN: ${{ steps.brew.outputs.token }}
+          INSTALL_TOKEN: ${{ steps.install.outputs.token }}
           CHANGELOG_TOKEN: ${{ steps.changelog.outputs.token }}
           PERSONAL_TOKEN: ${{ steps.personal.outputs.token }}
         run: |
@@ -185,6 +195,8 @@ jobs:
           failed=0
           check_admission octolab/homebrew-tap PUB_BREW "$BREW_TOKEN" || failed=1
           check_ownership octolab/homebrew-tap harness "$BREW_TOKEN" || failed=1
+          check_admission octolab/install PUB_INSTALL "$INSTALL_TOKEN" || failed=1
+          check_ownership octolab/install harness "$INSTALL_TOKEN" || failed=1
           check_admission octolab/changelog PUB_CHANGELOG "$CHANGELOG_TOKEN" || failed=1
           check_ownership octolab/changelog harness "$CHANGELOG_TOKEN" || failed=1
           check_admission octopot/kamil.samigullin.info PUB_CHANGELOG "$PERSONAL_TOKEN" || failed=1

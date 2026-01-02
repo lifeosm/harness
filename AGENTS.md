@@ -93,14 +93,15 @@ Between releases the hubs do not follow this repository: a change of the descrip
 
 A release is a curated note plus a signed tag. On a tag push, `cd.yml`
 calls the weekly `doctor.yml` as its preflight. It mints scoped App tokens
-for the tap and both changelogs, verifies admission by repository ID
-(`PUB_BREW`, `PUB_CHANGELOG`), and checks `ownership.yml` for each
-destination. The release job checks the signed tag and Rust versions, takes
-the title and body from changelog-action's check and builds the macOS
-release with GoReleaser. A manual run of `cd.yml` always builds a snapshot.
+for the tap, the install hub and both changelogs, verifies admission by
+repository ID (`PUB_BREW`, `PUB_INSTALL`, `PUB_CHANGELOG`), and checks
+`ownership.yml` for each destination. The release job checks the signed tag
+and Rust versions, takes the title and body from changelog-action's check
+and builds the macOS release with GoReleaser. A manual run of `cd.yml`
+always builds a snapshot.
 
-After a stable release, `cd.hub.yml` collects links and publishes to the tap
-and both changelogs. A manual run of **Hubs** publishes again. The OctoLab
+After a stable release, `cd.hub.yml` collects links and publishes to the tap,
+the install hub and both changelogs. A manual run of **Hubs** publishes again. The OctoLab
 Releaser App needs Contents read/write and Variables read on each destination.
 Mint each token without `permission-*` inputs so it can read the shared
 organization variable. The secrets are `OCTOLAB_RELEASER_CLIENT_ID` and
@@ -173,6 +174,18 @@ Each stable release announces itself in the changelogs `octolab/changelog` and `
 - An announcement is written once: a rerun of the same release leaves it as it is; it writes a commit only to claim the name in the changelog's `ownership.yml` when the name has no line there yet, or to rewrite its own line's `owner/repo` label after a rename or transfer. When the announcement fails after the release is out, rerun the failed jobs of the run: `gh run rerun <run-id> --failed`. A run of the `Hubs` workflow by hand from `main` for a released stable tag whose note is in the tagged commit announces it too, with the links of that run, its rows named `Changelog (<owner>/<repo>)`: a tag announced already keeps its announcement.
 - When the announcement is refused because the changelog does not admit this repository, its message carries the command for an owner of the changelog's organization (`PUB_CHANGELOG`, one key per repository, whatever projects it announces). Once it has run, rerun the failed job. When it is refused because the name is held by another repository in the changelog's `ownership.yml`, set the input `project` to another name, or ask a maintainer of the changelog to move the line.
 <!-- /hub:changelog -->
+
+<!-- hub:install v1 -->
+### Install script
+
+The release publishes this project's `install.sh` to the install hub with `octomation/install-action`: the job `install` of `.github/workflows/cd.hub.yml` (`command: publish`), after the step `Link install` wrote the facts of the card for the other hubs (`.hub-links/install.json`). The hub serves the script from its own site.
+
+- Keep `.goreleaser.yml` at `version: 2`, with one archive layout from release to release. The action makes the script from `.goreleaser.yml` at the tag and checks every archive against the assets and the checksums file of the published release: keep the checksums file in the release.
+- Set inputs only when needed, the same in `check`, `link` and `publish`: `since` (the oldest release the script installs), `version-command` (one of the binaries and plain arguments that print the version, such as `<binary> version`), `notice` (one line the hub shows by the command).
+- `check` runs in CI (`hub-check`) with zero network calls from `event-file` (`${{ github.event_path }}`), parsing `.goreleaser.yml` directly without `cue` or catalog reads; `PUB_INSTALL` admission and `ownership.yml` stay enforced by `publish` and `vet`. To execute `version-command` locally against a snapshot build, run `goreleaser release --snapshot --clean`, then `npx -y github:octomation/install-action#c1f6e7e84fda32832e4e9ea0ec20ddca15bcd870 verify-dist --dist dist --path . # v0.6.0` with the same inputs.
+- Publishing a released tag again (the `Hubs` workflow by hand, with the tag; empty is the latest stable release) rewrites the record from the repository as it is now; an older tag adds its version to the hub's history and leaves the current script as it is.
+- When `publish` is refused because the hub does not admit this repository, its message carries the command for an owner of the hub's organization (`PUB_INSTALL`, one key per repository, whatever installers it publishes). Once it has run, rerun the failed job. When it is refused because the installer name is held by another repository in the hub's `ownership.yml`, set the input `name` to another name, or ask a maintainer of the hub to move the line.
+<!-- /hub:install -->
 
 ## Commits
 
