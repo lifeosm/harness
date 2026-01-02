@@ -7,12 +7,6 @@ is proven or moved into an issue.
 
 ## Watch
 
-- [ ] **On the next stable release**, verify that the tap records the
-  changelog link and both announcements include the Homebrew link.
-  Check the links job and the destination records. If a link is missing,
-  inspect the corresponding link step before the next tag. Published
-  announcements are frozen.
-
 - [ ] **On the released build, in a real terminal: what an emulator cannot
   show**, left from [HRNS-16](issues/HRNS-16.md), [HRNS-8](issues/HRNS-8.md),
   [HRNS-9](issues/HRNS-9.md) and v0.2.1. What fails becomes an issue.
