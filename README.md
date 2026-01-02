@@ -2,7 +2,7 @@
 
 A thin harness for Antigravity CLI and Codex. Mark each session as success, failure or work in progress. Your Logbook keeps the verdict, a note and the command to resume the conversation.
 
-**[v0.2.4 — Time to declaude.](https://harness.octolab.org/changelog/v0.2.4/)** After upgrading, run `harness hooks install` once to add Antigravity CLI. [Claude Code compatibility](#claude-code-compatibility) includes existing notes and resume commands.
+**[v0.3.0 — Time to declaude.](https://harness.octolab.org/changelog/v0.3.0/)** After upgrading, run `harness hooks install` once to add Antigravity CLI. [Claude Code compatibility](#claude-code-compatibility) includes existing notes and resume commands.
 
 harness is part of [LifeOS](https://github.com/lifeosm). Its sibling [AgentOS](https://github.com/lifeosm/agentos) is in early design.
 
@@ -135,7 +135,7 @@ fields, is one `json` block at the end of the note, with the schema
 schema version, on purpose: harness has one reader so far, and the notes of
 v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 
-`harness: "0.2.4"` in the frontmatter is the version that created the note,
+`harness: "0.3.0"` in the frontmatter is the version that created the note,
 set once, for information: harness never reads it back, and `schema` alone
 tells the shape of the block. It is always quoted, so Obsidian and Dataview
 take it as text (and sort it as text: `"0.10.0"` before `"0.9.0"`). Which harness wrote the current summary is told by `summary` itself:

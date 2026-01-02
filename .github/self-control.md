@@ -69,7 +69,7 @@ is proven or moved into an issue.
 
 ## Decisions waiting
 
-- [ ] **Before planning v0.3.0**: review the visual report "harness v0.2.0:
+- [ ] **Open from v0.3.0 planning**, review the visual report "harness v0.2.0:
   как устроен конец сессии" in Sparkle and accept or reject its risks and
   decisions, especially the files that grow without bound: `harness.log`, the
   session records in `sessions/`, the backups ([HRNS-6](issues/HRNS-6.md)), the
@@ -79,17 +79,18 @@ is proven or moved into an issue.
 
 ## Follow-ups without an issue
 
-- [ ] **Before the next release after v0.2.4**, replace the Sushi summary
+- [ ] **Before the next release after v0.3.0**, replace the Sushi summary
   keys with keys issued for harness (from [HRNS-4](issues/HRNS-4.md)).
   Verify the keys under `org.octolab.harness` in Keychain and run
   `tests/e2e.sh` with the new OpenAI key. If a key is missing or the
   summary fails, correct the project or credentials and rerun the test.
 
-- [ ] **When planning v0.3.0**: bound the log and the session records. Agreed
-  on 2026-11-29 for v0.3: `harness.log` is capped with one `.1` copy, checked
-  at launch and never in a hook; a session record in `sessions/` goes only when
-  its note exists and its launch ended more than N days ago, and a resumed
-  thread still links to its root (a test proves it); the summary locks stay;
-  `prompts/<sha>.md` goes when no note names its sha. It becomes an issue of
-  v0.3.0 together with [HRNS-6](issues/HRNS-6.md) for the backups; if it is
-  dropped, the reason goes here before the item does.
+- [ ] **Open from v0.3.0 planning**, file the retention work alongside
+  [HRNS-6](issues/HRNS-6.md). The Antigravity release leaves retention
+  unchanged. Keep the rules agreed on 2026-11-29 in the issue. Cap
+  `harness.log` at launch with one `.1` copy and never rotate it in a hook.
+  Remove a record in `sessions/` only if its note exists and its launch
+  ended more than N days ago. Test that a resumed thread still links to its
+  root. Keep the summary locks. Drop a copy in `prompts/` only once no note
+  names its sha. If the work is dropped, record the reason here before
+  removing this item.
