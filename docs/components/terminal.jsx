@@ -6,7 +6,7 @@ import { useReducedMotion } from './motion'
 
 const TYPE_MS = 38, LINE_MS = 260
 
-// Types the command line of the source build once, when it first scrolls into view,
+// Types the command line of the released version once, when it first scrolls into view,
 // and keeps the result on screen. One button stops the typing and shows it
 // all, or types it again; it stays in place, so keyboard focus stays on it.
 // With reduced motion it shows the whole session at once.

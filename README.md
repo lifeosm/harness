@@ -2,7 +2,7 @@
 
 A thin harness for Antigravity CLI and Codex. Mark each session as success, failure or work in progress. Your Logbook keeps the verdict, a note and the command to resume the conversation.
 
-**Source preview.** Antigravity support and the [Time to declaude](https://harness.octolab.org/declaude/) warning are in the source build. The latest release, [v0.2.3](https://harness.octolab.org/changelog/v0.2.3/), supports Codex and Claude Code. Causes, tuning and measurement are planned.
+**[v0.2.4 — Time to declaude.](https://harness.octolab.org/changelog/v0.2.4/)** After upgrading, run `harness hooks install` once to add Antigravity CLI. [Claude Code compatibility](#claude-code-compatibility) includes existing notes and resume commands.
 
 harness is part of [LifeOS](https://github.com/lifeosm). Its sibling [AgentOS](https://github.com/lifeosm/agentos) is in early design.
 
@@ -22,10 +22,10 @@ harness reads Antigravity and Codex transcripts without changing them. For summa
 
 ## Quick start
 
-For the Antigravity preview, sign in to `agy` and build from this checkout. For Codex you can also install the release with `brew install octolab/tap/harness` on macOS.
+Sign in to Antigravity CLI (`agy`) or Codex. On macOS, install harness with Homebrew or build it from this checkout with `cargo install --path .`.
 
 ```sh
-cargo install --path .
+brew install octolab/tap/harness
 harness init
 harness key set openai  # for summaries
 harness with agy        # or harness with codex
@@ -117,7 +117,7 @@ in the environment turns every hook off.
 
 ## Claude Code compatibility
 
-Use `harness with claude` and existing resume commands as before. The source build prints one [Time to declaude](https://harness.octolab.org/declaude/) warning to stderr before launch, including print mode. Help and version queries stay quiet. No confirmation is required.
+Use `harness with claude` and existing resume commands as before. harness prints one [Time to declaude](https://harness.octolab.org/declaude/) warning to stderr before launch, including print mode. Help and version queries stay quiet. No confirmation is required.
 
 After the card, every Claude Code session of the launch that has a note
 gets its verdict as its tag: `claude --resume` (checked on Claude Code
@@ -135,7 +135,7 @@ fields, is one `json` block at the end of the note, with the schema
 schema version, on purpose: harness has one reader so far, and the notes of
 v0.1 were adapted once, by hand; harness does not convert a note of v0.1.
 
-`harness: "0.2.3"` in the frontmatter is the version that created the note,
+`harness: "0.2.4"` in the frontmatter is the version that created the note,
 set once, for information: harness never reads it back, and `schema` alone
 tells the shape of the block. It is always quoted, so Obsidian and Dataview
 take it as text (and sort it as text: `"0.10.0"` before `"0.9.0"`). Which harness wrote the current summary is told by `summary` itself:

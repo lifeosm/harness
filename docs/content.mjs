@@ -1,5 +1,4 @@
-// Antigravity examples are from the source build. Keep the release
-// and the roadmap distinct from this preview.
+// Keep the examples in line with the released CLI and label future work.
 
 export const signals = [
   'edit rejected',
@@ -38,7 +37,7 @@ export const loop = [
   {
     key: 'work',
     title: 'Work',
-    text: 'Run harness with agy in the source build, or harness with codex. Their hooks record the session as you work.',
+    text: 'Run harness with agy or harness with codex. Their hooks record the session as you work.',
   },
   {
     key: 'mark',
@@ -94,7 +93,7 @@ export const engines = [
     key: 'agy',
     name: 'Antigravity CLI',
     rows: [
-      ['start · source preview', 'harness with agy'],
+      ['start', 'harness with agy'],
       ['resume', 'harness with agy --conversation <id>'],
       ['hooks', 'SessionStart · PreInvocation · Stop'],
       ['session', 'Local by default via --no-server'],
@@ -112,7 +111,7 @@ export const engines = [
   },
 ]
 
-// A note of the source build, on a made-up session.
+// A note from v0.2.4, on a made-up session.
 export const record = [
   ['session', 'harness with agy --conversation 019a7f3e-…-e1c4'],
   ['title', 'go.octolab.org hub'],
@@ -123,7 +122,7 @@ export const record = [
   ['summary', 'gpt-6-luna · store: false · 58k in, 1.9k out'],
 ]
 
-// The command line of the source build, on made-up sessions: what the verdict card
+// The command line of v0.2.4, on made-up sessions: what the verdict card
 // and the summary leave in the scrollback.
 export const terminal = [
   { cmd: 'harness with agy' },
@@ -144,7 +143,7 @@ export const terminal = [
 export const phases = [
   { n: '00', title: 'Foundation', text: 'Set up the Logbook and keep the command that takes you back to unfinished work.' },
   { n: '01', title: 'Core', text: 'Shipped in v0.1.0: a note per session in your Logbook, with your verdict, the context a review needs and a short summary.' },
-  { n: '02', title: 'Hooks', text: 'Shipped in v0.1.0: the first agent hooks and the exit prompt. The source build adds Antigravity CLI.' },
+  { n: '02', title: 'Hooks', text: 'The first agent hooks and the exit prompt shipped in v0.1.0. Antigravity CLI joined in v0.2.4.' },
   { n: '03', title: 'WIP board', text: 'harness wip lists the sessions in progress, and since v0.2.0 every note keeps the command that resumes it. Next: the sessions a renamed folder lost.', state: 'now' },
   { n: '04', title: 'Auto marks', text: 'Layered signals: rejected edits and corrections, git state, then an opt-in daily judge for the rest, with its confidence.' },
   { n: '05', title: 'Review', text: 'A local queue to confirm marks in minutes a week, and the success rate per agent, project and cause.' },

@@ -8,7 +8,7 @@ const body = Space_Grotesk({ subsets: ['latin'], weight: ['400', '500', '700'], 
 const mono = JetBrains_Mono({ subsets: ['latin'], weight: ['400', '700'], variable: '--font-mono', display: 'swap' })
 
 const title = 'harness — agents that learn from your real work'
-const description = `Mark coding sessions and keep notes with a command to resume each one. Try Antigravity CLI in the source build or use Codex with harness ${version}. Part of LifeOS.`
+const description = `Mark Antigravity CLI and Codex sessions with harness ${version}. Your Logbook keeps a note and a command to resume each session. Part of LifeOS.`
 
 export const metadata = {
   title,

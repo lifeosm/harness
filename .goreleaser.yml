@@ -31,7 +31,7 @@ brews:
     # GoReleaser only writes dist/homebrew/Formula/harness.rb: the brew job
     # of cd.hub.yml publishes it with octomation/brew-action
     skip_upload: true
-    description: Mark Claude Code and Codex sessions with a verdict and keep them as notes.
+    description: Mark Antigravity CLI and Codex sessions and keep them as notes.
     license: MIT
     directory: Formula
     homepage: https://harness.octolab.org/
@@ -45,7 +45,9 @@ brews:
     caveats: |
       Create the config and the Logbook, and install the hooks:
         harness init
-      Then trust the three "LifeOS Harness" hooks in Codex with /hooks.
+      After upgrading, add the Antigravity CLI hooks with:
+        harness hooks install
+      In Codex, trust the three "LifeOS Harness" hooks in /hooks.
     test: |
       system "#{bin}/harness", "--version"
 

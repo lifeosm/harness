@@ -40,14 +40,13 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `components/starfield.jsx` | The canvas sky: warp on scroll, parallax on pointer, comets |
 | `components/orbit.jsx` | Antigravity and Codex orbiting the harness core |
 | `components/loop.jsx` | The five stages of the loop |
-| `components/terminal.jsx` | The typed command line of the source build on made-up sessions |
+| `components/terminal.jsx` | The released CLI on sample sessions |
 | `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
 | `public/thumb.png` | The social preview and the picture of the release announcement, rendered from `scripts/thumb.html` |
 
-Keep the page honest: v0.2.3 marks sessions, keeps notes and tags Claude
-sessions with the verdict, nothing more.
-Keep the Antigravity demo and the warning labelled as source previews until release. Check facts about Antigravity CLI, Codex and Claude Code against their documentation before
-stating them.
+v0.2.4 tracks Antigravity CLI and Codex and retains Claude Code compatibility.
+Keep samples of future features labelled as plans. Check facts about each
+agent against its documentation before stating them.
 
 Every animation stops under `prefers-reduced-motion: reduce`: the canvas
 draws one frame, the loop and the terminal show their content at rest. Keep

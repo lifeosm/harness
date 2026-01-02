@@ -6,11 +6,12 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 
 ## Ground rules
 
-- Do not describe planned features as shipped. v0.2.3 marks and notes
-  sessions and tags Claude sessions with the verdict, nothing more.
-  Causes, the weekly review and the success rate are plans, and samples of
-  them say so.
-- Antigravity CLI and the Claude launch warning are in the source build only until the next release. Keep previews labelled. The Antigravity hook file is shared with App and IDE. Accept only CLI logs bound to their conversation ID and never write to them.
+- v0.2.4 tracks Antigravity CLI, Codex and Claude Code. Keep causes, the
+  weekly review and the success rate labelled as plans.
+- Antigravity CLI shares its hook file with App and IDE. Accept only CLI
+  logs bound to their conversation ID and never write to them.
+- Keep the Claude launch warning on stderr. Help, version queries and
+  hooks stay quiet.
 - State facts about Antigravity CLI, Codex and Claude Code only after checking their
   documentation; their storage formats change between versions.
 - harness reads transcripts and never rewrites them; after the card it may

@@ -79,11 +79,11 @@ is proven or moved into an issue.
 
 ## Follow-ups without an issue
 
-- [ ] **Before the next release**: the summaries use API keys created for
-  harness, not the keys of Sushi (moved here on 2026-12-03 from
-  [HRNS-4](issues/HRNS-4.md)). Proven when the keychain item
-  `org.octolab.harness` holds keys issued for harness and `tests/e2e.sh`
-  passes with them; otherwise issue them and replace.
+- [ ] **Before the next release after v0.2.4**, replace the Sushi summary
+  keys with keys issued for harness (from [HRNS-4](issues/HRNS-4.md)).
+  Verify the keys under `org.octolab.harness` in Keychain and run
+  `tests/e2e.sh` with the new OpenAI key. If a key is missing or the
+  summary fails, correct the project or credentials and rerun the test.
 
 - [ ] **When planning v0.3.0**: bound the log and the session records. Agreed
   on 2026-11-29 for v0.3: `harness.log` is capped with one `.1` copy, checked

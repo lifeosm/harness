@@ -36,8 +36,8 @@ export default function Declaude() {
             <p>From December 15 to 27, an anti-fraud test sent Anthropic device reports that included hashed identifiers, security settings and VPN or proxy status. In <a href="https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude">its account of Umber Finch</a>, Anthropic said the code allowed broader access than the test needed, the test had stopped and it was deleting the data.</p>
             <p><b>The test affected a subset of personal Claude Desktop accounts. It excluded Claude Code in the terminal.</b> Anthropic says it did not read chats, documents or typed text. We think users should know before software sends such a report.</p>
             <h2>Using harness</h2>
-            <p>Run <code>harness with codex</code> or try <code>harness with agy</code> in the source build. Check each agent’s data policies for your work. This recommendation makes no claim that one provider offers stronger privacy.</p>
-            <p>For Claude Code compatibility, use <code>harness with claude</code> as before. The source build prints one warning to stderr and continues without a prompt. Your existing notes and resume commands still work. Set <code>tag = false</code> under <code>[claude]</code> to turn off verdict tags.</p>
+            <p>Run <code>harness with agy</code> or <code>harness with codex</code>. Check each agent’s data policies for your work. This recommendation makes no claim that one provider offers stronger privacy.</p>
+            <p>For Claude Code compatibility, use <code>harness with claude</code> as before. harness prints one warning to stderr and continues without a prompt. Your existing notes and resume commands still work. Set <code>tag = false</code> under <code>[claude]</code> to turn off verdict tags.</p>
           </div>
         </article>
       </main>

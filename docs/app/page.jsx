@@ -85,7 +85,7 @@ export default function Home() {
               <a className="btn btn-ghost" href={repoUrl}><Github /><span>Follow on GitHub</span></a>
             </div>
             <p className="hero-install"><code>brew install octolab/tap/harness</code></p>
-            <p className="fine">Use Codex with {version}. <a href="#engines">Try Antigravity in the source build</a>.</p>
+            <p className="fine"><a href="#engines">Set up Antigravity CLI or Codex</a> with {version}.</p>
             <dl className="hero-stats">
               <div><dt>verdicts</dt><dd>3</dd></div>
               <div><dt>hooks per CLI</dt><dd>3</dd></div>
@@ -137,8 +137,8 @@ export default function Home() {
             </article>
             </div>
             <div data-reveal style={{ '--d': '120ms' }}>
-              <Terminal version="source preview" />
-              <p className="fine">Antigravity CLI preview · sample sessions.</p>
+              <Terminal version={version} />
+              <p className="fine">Sample Antigravity CLI sessions with harness {version}.</p>
             </div>
           </div>
         </Section>
@@ -155,7 +155,7 @@ export default function Home() {
           </div>
         </Section>
 
-        <Section id="engines" eyebrow="QUICK START" title="One harness for both." lead={<>Install {version} for Codex or run <code>cargo install --path .</code> from a source checkout for the Antigravity preview. Sign in to your agent and run <code>harness init</code> once.</>}>
+        <Section id="engines" eyebrow="QUICK START" title="One harness for both." lead={<>Sign in to your agent and run <code>harness init</code> once. Upgrading to {version}? Run <code>harness hooks install</code> to add Antigravity CLI.</>}>
           <div className="engines">
             {engines.map((e) => (
               <article key={e.key} className={`engine engine-${e.key}`} data-reveal>
