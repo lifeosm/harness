@@ -1,4 +1,4 @@
-//! What `harness with` adds to the agent's arguments: `--no-daemon` for an
+//! What `harness with` adds: `--no-server` for agy, `--no-daemon` for an
 //! interactive Codex session, so that its hooks run in the TUI's own process
 //! and see the launch, and the agent's own flag for `--yolo`.
 //!
@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 /// Codex: skip approvals and the sandbox. `--yolo` is its hidden alias.
 pub const CODEX_YOLO: &str = "--dangerously-bypass-approvals-and-sandbox";
-/// Claude Code: skip every permission check.
-pub const CLAUDE_YOLO: &str = "--dangerously-skip-permissions";
+/// Claude Code and Antigravity CLI: skip permission prompts.
+pub const SKIP_PERMISSIONS: &str = "--dangerously-skip-permissions";
 /// Run the session in the TUI's process, not in the shared server.
 pub const NO_DAEMON: &str = "--no-daemon";
 
@@ -36,7 +36,7 @@ const RUNS: [&str; 3] = ["exec", "e", "review"];
 /// How long the help may take: it answers in milliseconds.
 const PROBE: Duration = Duration::from_secs(1);
 
-/// What Codex's `--help` says of its command line.
+/// Commands and known options from the installed agent’s help.
 #[derive(Debug, Default)]
 pub struct Help {
     /// Subcommands and their visible aliases, the hidden ones included.
@@ -129,17 +129,21 @@ impl Help {
     }
 }
 
-/// `codex --help` of the binary `bin` resolves to, bounded in time. `None`
-/// when it fails, is slow or does not read as Codex's help.
+/// One bounded help probe. Antigravity writes its help to stderr.
 pub fn probe(bin: &str) -> Option<Help> {
+    let (mut out, writer) = std::io::pipe().ok()?;
     let mut child = Command::new(bin)
         .arg("--help")
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .env_remove("HARNESS_TOKEN")
+        .stderr(if bin == "agy" {
+            writer.try_clone().ok()?.into()
+        } else {
+            Stdio::null()
+        })
+        .stdout(writer)
         .spawn()
         .ok()?;
-    let mut out = child.stdout.take()?;
     // One bound for the exit and the output: a wrapper that leaves a child
     // holding the pipe must not hold the launch.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -162,7 +166,164 @@ pub fn probe(bin: &str) -> Option<Help> {
         }
     }
     let text = rx.recv_timeout(PROBE.saturating_sub(start.elapsed())).ok()?;
-    Help::parse(&text)
+    if bin == "agy" {
+        agy_help(&text)
+    } else {
+        Help::parse(&text)
+    }
+}
+
+// agy 1.6.5 lists the flags without their arities. Read capabilities
+// from the installed binary and only walk options whose arity we know.
+pub fn agy_operand(name: &str) -> bool {
+    matches!(
+        name,
+        "--add-dir"
+            | "--agent"
+            | "--conversation"
+            | "--effort"
+            | "-i"
+            | "--input-format"
+            | "--json-schema"
+            | "--log-file"
+            | "--mode"
+            | "--model"
+            | "--output-format"
+            | "-p"
+            | "--print"
+            | "--print-timeout"
+            | "--project"
+            | "--prompt"
+            | "--prompt-interactive"
+            | "-r"
+            | "--resume"
+            | "--settings"
+            | "--hub-port"
+    )
+}
+
+fn agy_help(text: &str) -> Option<Help> {
+    let (flags, commands) = text.split_once("Available subcommands:")?;
+    let mut help = Help::default();
+    for name in flags.lines().filter_map(|l| l.split_whitespace().next()) {
+        let arity = match name {
+            _ if agy_operand(name) => Arity::One,
+            "-c"
+            | "--continue"
+            | SKIP_PERMISSIONS
+            | "--disable-slash-commands"
+            | "--new-project"
+            | "--no-server"
+            | "--server"
+            | "--remote-agent"
+            | "--remote-control"
+            | "--sandbox"
+            | "--hub" => Arity::Flag,
+            _ => continue,
+        };
+        help.options.insert(name.into(), arity);
+    }
+    help.commands.extend(
+        commands
+            .lines()
+            .filter_map(|l| l.split_whitespace().next().map(String::from)),
+    );
+    Some(help)
+}
+
+fn agy_plan(args: &[String], yolo: bool, help: Option<Help>) -> Plan {
+    let mut plan = Plan {
+        args: args.to_vec(),
+        kept: None,
+        informational: false,
+        yolo_left_out: None,
+    };
+    let mut embedded = false;
+    let mut permissions = None;
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        }
+        if matches!(word.as_str(), "-h" | "--help" | "-v" | "--version" | "help") {
+            plan.informational = true;
+            plan.kept = None;
+            return plan;
+        }
+        if help.as_ref().is_some_and(|h| h.commands.contains(word)) {
+            plan.informational = true;
+            plan.kept = None;
+            if !informational(args, &["--help", "-h", "--version"]) {
+                plan.yolo_left_out = yolo.then_some("this agy command does not start a tracked session");
+                if word == "agentview" {
+                    plan.informational = false;
+                    plan.kept = Some(Kept::Agy(
+                        "Agent View manages multiple conversations; start `harness with agy` to track one",
+                    ));
+                }
+            }
+            return plan;
+        }
+        let (name, value) = word
+            .split_once('=')
+            .map_or((word.as_str(), None), |(n, v)| (n, Some(v)));
+        match help.as_ref().and_then(|h| h.options.get(name)) {
+            Some(Arity::One) => {
+                if value.is_none() && words.next().is_none() {
+                    return plan.unlinked(yolo);
+                }
+                continue;
+            }
+            Some(Arity::Flag) => {}
+            _ => return plan.unlinked(yolo),
+        }
+        // agy uses Go's strconv.ParseBool. A false --no-server must
+        // never be mistaken for permission to pass the token.
+        let on = match value {
+            None | Some("1" | "t" | "T" | "true" | "TRUE" | "True") => true,
+            Some("0" | "f" | "F" | "false" | "FALSE" | "False") => false,
+            _ => return plan.unlinked(yolo),
+        };
+        match name {
+            "--server" if on => {
+                plan.kept = Some(Kept::Agy(
+                    "shared server requested; omit `--server` to track a local session",
+                ))
+            }
+            "--no-server" if !on => {
+                plan.kept = Some(Kept::Agy(
+                    "embedded server disabled; omit the server option to track a local session",
+                ))
+            }
+            "--no-server" => embedded = true,
+            "--hub" | "--remote-agent" | "--remote-control" if on => {
+                plan.kept = Some(Kept::Agy("harness tracks local CLI sessions only"))
+            }
+            SKIP_PERMISSIONS => permissions = Some(on),
+            _ => {}
+        }
+    }
+    if plan.kept.is_some() {
+        plan.yolo_left_out = yolo.then_some("harness could not isolate this session");
+        return plan;
+    }
+    let Some(help) = help else { return plan.unlinked(yolo) };
+    if !embedded {
+        if !help.options.contains_key("--no-server") {
+            return plan.unlinked(yolo);
+        }
+        plan.args.insert(0, "--no-server".into());
+    }
+    if yolo && permissions == Some(false) {
+        plan.yolo_left_out = Some("the agent arguments explicitly keep permission checks");
+    } else if yolo && permissions.is_none() {
+        if help.options.contains_key(SKIP_PERMISSIONS) {
+            plan.args.insert(0, SKIP_PERMISSIONS.into());
+        } else {
+            plan.yolo_left_out = Some("this agy has no permission bypass flag");
+        }
+    }
+    plan
 }
 
 /// How Codex reads an invocation, as far as harness can tell.
@@ -291,6 +452,7 @@ pub enum Kept {
     Key,
     /// `--remote` or `--remote=…`.
     Remote,
+    Agy(&'static str),
     /// harness could not add `--no-daemon`, for the reason given.
     Unknown(&'static str),
 }
@@ -384,8 +546,17 @@ pub struct Plan {
     pub yolo_left_out: Option<&'static str>,
 }
 
-/// The plan for `harness with [--yolo] <agent> <args>`. `help` is asked only
-/// for Codex, and once.
+impl Plan {
+    fn unlinked(mut self, yolo: bool) -> Self {
+        self.kept = Some(Kept::Agy(
+            "could not confirm a local session from `agy --help` and the arguments; no launch token forwarded",
+        ));
+        self.yolo_left_out = yolo.then_some("could not confirm a local Antigravity session");
+        self
+    }
+}
+
+/// The plan for `harness with [--yolo] <agent> <args>`.
 pub fn plan(
     agent: &str,
     args: &[String],
@@ -396,14 +567,19 @@ pub fn plan(
     let before = before_dashes(args);
     let has = |names: &[&str]| before.iter().any(|a| names.contains(&a.as_str()));
     let mut add: Vec<&str> = Vec::new();
+    if agent == "agy" {
+        return agy_plan(args, yolo, help());
+    }
     if agent != "codex" {
-        if yolo && !has(&[CLAUDE_YOLO]) {
-            add.push(CLAUDE_YOLO);
+        let info =
+            informational(args, &["-h", "--help", "-v", "--version"]) || before.first().is_some_and(|a| a == "help");
+        if yolo && !info && !has(&[SKIP_PERMISSIONS]) {
+            add.push(SKIP_PERMISSIONS);
         }
         return Plan {
             args: add.iter().map(|s| s.to_string()).chain(args.iter().cloned()).collect(),
             kept: None,
-            informational: informational(args, &["-h", "--help", "-v", "--version"]),
+            informational: info,
             yolo_left_out: None,
         };
     }
@@ -783,13 +959,13 @@ mod tests {
         let p = plan("claude", &v("--resume 1f2e"), true, false, || {
             panic!("no probe for claude")
         });
-        assert_eq!(p.args, [CLAUDE_YOLO, "--resume", "1f2e"]);
+        assert_eq!(p.args, [SKIP_PERMISSIONS, "--resume", "1f2e"]);
         let a = v("--dangerously-skip-permissions -c");
         assert_eq!(plan("claude", &a, true, false, || None).args, a);
         assert_eq!(plan("claude", &a, false, false, || None).args, a);
         assert_eq!(
             plan("claude", &v("-- x"), true, false, || None).args,
-            [CLAUDE_YOLO, "--", "x"]
+            [SKIP_PERMISSIONS, "--", "x"]
         );
     }
 
@@ -850,5 +1026,76 @@ mod tests {
             "bounded: {:?}",
             start.elapsed()
         );
+    }
+    #[test]
+    fn agy_isolates_only_session_commands_and_keeps_option_values() {
+        let help = || agy_help(include_str!("../tests/fixtures/agy-1.6.5-help.txt"));
+        let agy = |s: &str, yolo| plan("agy", &v(s), yolo, false, help);
+        for a in [
+            "",
+            "-c",
+            "-p server",
+            "--prompt --help",
+            "-i models",
+            "--resume id",
+            "-r id",
+            "--conversation=id",
+            "--settings {} --model m",
+            "-- --server",
+        ] {
+            let p = agy(a, false);
+            assert_eq!(p.args[0], "--no-server", "{a}");
+            assert_eq!(p.args[1..], v(a));
+            assert_eq!(p.kept, None);
+        }
+        for a in [
+            "--help",
+            "--version",
+            "help",
+            "models",
+            "--model m plugin install x",
+            "server start",
+            "acp",
+            "login",
+            "conversations list",
+        ] {
+            let p = agy(a, true);
+            assert!(p.informational, "{a}");
+            assert_eq!(p.args, v(a));
+        }
+        for a in [
+            "--server",
+            "agentview",
+            "--no-server=false",
+            "--remote-agent",
+            "--hub",
+            "--unknown",
+            "--model",
+        ] {
+            let p = agy(a, true);
+            assert!(matches!(p.kept, Some(Kept::Agy(_))), "{a}");
+            assert!(p.yolo_left_out.is_some());
+            assert_eq!(p.args, v(a));
+        }
+        assert_eq!(
+            agy("--no-server -r id", true).args,
+            [SKIP_PERMISSIONS, "--no-server", "-r", "id"]
+        );
+        assert_eq!(agy(SKIP_PERMISSIONS, true).args, ["--no-server", SKIP_PERMISSIONS]);
+        for value in ["0", "f", "F", "false", "False", "FALSE", "bogus"] {
+            let p = agy(&format!("--no-server={value}"), true);
+            assert!(matches!(p.kept, Some(Kept::Agy(_))));
+            assert!(
+                agy(&format!("{SKIP_PERMISSIONS}={value}"), true)
+                    .yolo_left_out
+                    .is_some()
+            );
+        }
+        assert!(agy("models", true).yolo_left_out.is_some());
+        assert!(agy("--help", true).yolo_left_out.is_none());
+        assert!(agy_plan(&[], true, None).args.is_empty());
+        let mut old = help().unwrap();
+        old.options.remove(SKIP_PERMISSIONS);
+        assert_eq!(agy_plan(&[], true, Some(old)).args, ["--no-server"]);
     }
 }

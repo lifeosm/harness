@@ -215,7 +215,11 @@ impl Card {
             ui::fit(&ui::clean(&fx.title), width),
             Style::default().add_modifier(Modifier::BOLD),
         )));
-        let agent_accent = if fx.agent == "codex" { ui::CODEX } else { ui::CLAUDE };
+        let agent_accent = match fx.agent.as_str() {
+            "agy" => ui::AGY,
+            "codex" => ui::CODEX,
+            _ => ui::CLAUDE,
+        };
         let mut meta = vec![badge(&fx.agent, agent_accent), Span::raw(format!(" {}", fx.short_id))];
         let mut used = UnicodeWidthStr::width(fx.agent.as_str()) + 2 + 1 + fx.short_id.width();
         if let Some(d) = fx.ran {

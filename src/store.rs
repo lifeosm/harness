@@ -27,6 +27,7 @@ pub fn split_key(key: &str) -> (&str, &str) {
 /// agent's own resume arguments and no mode flags.
 pub fn resume_command(key: &str) -> String {
     match split_key(key) {
+        ("agy", id) => format!("harness with agy --conversation {id}"),
         ("codex", id) => format!("harness with codex resume {id}"),
         (agent, id) => format!("harness with {agent} --resume {id}"),
     }
@@ -66,9 +67,19 @@ fn shell_word(p: &str) -> String {
 /// `claude -r <id>`, `codex resume <id>`.
 pub fn key_of_command(s: &str) -> Option<String> {
     let words: Vec<&str> = s.split_whitespace().collect();
-    let at = words.iter().position(|w| matches!(*w, "claude" | "codex"))?;
+    let at = words.iter().position(|w| matches!(*w, "agy" | "claude" | "codex"))?;
     let agent = words[at];
     let rest = &words[at + 1..];
+    if agent == "agy" {
+        for (i, word) in rest.iter().enumerate().take_while(|(_, w)| **w != "--") {
+            let (name, inline) = word.split_once('=').map_or((*word, None), |(n, v)| (n, Some(v)));
+            if matches!(name, "--conversation" | "--resume" | "-r") {
+                let id = inline.or_else(|| rest.get(i + 1).copied())?;
+                return (!id.starts_with('-') && !id.is_empty() && !id.contains('/')).then(|| key(agent, id));
+            }
+        }
+        return None;
+    }
     let id = if agent == "codex" {
         let i = rest.iter().position(|w| *w == "resume")?;
         rest[i + 1..].iter().find(|w| !w.starts_with('-'))?
@@ -108,9 +119,11 @@ pub fn create(cfg: &Config, s: &Session) -> Result<bool> {
     if path.exists() {
         return Ok(false);
     }
+    // The agy hook supplies modelName directly, even on a long resume.
     let facts = s
         .transcript
         .as_deref()
+        .filter(|_| s.agent != "agy")
         .map(|t| transcript::facts(&s.agent, &paths::expand(t)))
         .unwrap_or_default();
     let data = json!({
@@ -170,7 +183,23 @@ pub fn add_thread(cfg: &Config, root: &str, thread: Value) -> Result<()> {
     Ok(())
 }
 
-/// Refreshes the CLI version and the model from the transcript.
+/// A note can be edited between the hook, the verdict and a summary retry.
+/// Bind every Antigravity read to the ID in the note filename.
+pub fn transcript_path(data: &Value, key: &str) -> Option<PathBuf> {
+    let (agent, id) = split_key(key);
+    let path = paths::expand(data["transcript"].as_str()?);
+    if agent == "agy" || data["agent"] == "agy" {
+        if agent != "agy" || data["agent"] != "agy" || !crate::agy::is_transcript(&path, id) {
+            return None;
+        }
+        let full = path.with_file_name("transcript_full.jsonl");
+        if full != path && crate::agy::is_transcript(&full, id) && full.is_file() {
+            return Some(full);
+        }
+    }
+    Some(path)
+}
+
 /// What the transcript says now: the CLI version, the model, the session's
 /// name. Read before taking the lock, since hooks wait for it.
 pub struct Fresh {
@@ -184,9 +213,8 @@ pub fn fresh(cfg: &Config, key: &str) -> Fresh {
         .and_then(|n| n.data())
         .unwrap_or_default();
     let agent = data["agent"].as_str().unwrap_or("claude").to_string();
-    let facts = data["transcript"]
-        .as_str()
-        .map(|t| transcript::facts(&agent, &paths::expand(t)))
+    let facts = transcript_path(&data, key)
+        .map(|t| transcript::facts(&agent, &t))
         .unwrap_or_default();
     Fresh {
         facts,
@@ -195,8 +223,8 @@ pub fn fresh(cfg: &Config, key: &str) -> Fresh {
 }
 
 /// Puts the CLI version and the model from the transcript into the note.
-fn refresh_facts(n: &mut Note, f: &transcript::Facts) {
-    let Some(mut data) = n.data() else { return };
+fn refresh_facts(n: &mut Note, f: &transcript::Facts) -> bool {
+    let Some(mut data) = n.data() else { return false };
     let mut changed = false;
     if f.cli.is_some() && data["cli"].as_str() != f.cli.as_deref() {
         data["cli"] = json!(f.cli);
@@ -209,6 +237,7 @@ fn refresh_facts(n: &mut Note, f: &transcript::Facts) {
     if changed {
         n.set_data(&data);
     }
+    changed
 }
 
 /// Where a title harness set came from, `session` or `summary`, and its
@@ -256,18 +285,19 @@ pub fn apply_title(n: &mut Note, data: &mut Value, key: &str, session: Option<&s
 /// The session's own name, as its agent saved it.
 pub fn session_name(data: &Value, key: &str) -> Option<String> {
     let agent = data["agent"].as_str().unwrap_or("claude");
-    let t = paths::expand(data["transcript"].as_str()?);
+    let t = transcript_path(data, key)?;
     transcript::session_name(agent, &t, split_key(key).1)
 }
 
 /// Takes the title from the session's name again, if it is harness's to take.
 pub fn refresh_title(cfg: &Config, key: &str) -> Result<()> {
-    let name = fresh(cfg, key).name;
+    let fresh = fresh(cfg, key);
     let _g = state::global_lock()?;
     let path = note_path(cfg, key);
     let mut n = read(&path)?;
+    let changed = refresh_facts(&mut n, &fresh.facts);
     let Some(mut data) = n.data() else { return Ok(()) };
-    if apply_title(&mut n, &mut data, key, name.as_deref(), None) {
+    if apply_title(&mut n, &mut data, key, fresh.name.as_deref(), None) || changed {
         n.set_data(&data);
         write(&path, &n)?;
     }
@@ -307,7 +337,7 @@ pub fn mark(cfg: &Config, key: &str, result: &str, why: Option<&str>) -> Result<
 
 /// Whether a marked note's summary is behind its transcript: missing,
 /// failed, or made from a shorter transcript. The worker decides exactly.
-pub fn summary_behind(n: &Note) -> bool {
+pub fn summary_behind(n: &Note, key: &str) -> bool {
     if !matches!(n.get("result").as_deref(), Some("success" | "failure")) {
         return false;
     }
@@ -319,9 +349,8 @@ pub fn summary_behind(n: &Note) -> bool {
     if s["status"] != "done" {
         return true;
     }
-    let size = d["transcript"]
-        .as_str()
-        .and_then(|t| std::fs::metadata(paths::expand(t)).ok())
+    let size = transcript_path(&d, key)
+        .and_then(|t| std::fs::metadata(t).ok())
         .map(|m| m.len());
     let had = s["transcript_bytes"].as_u64();
     size.is_some() && size != had
@@ -402,7 +431,7 @@ pub fn list(cfg: &Config) -> Vec<(String, Note)> {
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let Some(key) = name.strip_suffix(".md") else { continue };
-        if !(key.starts_with("claude-") || key.starts_with("codex-")) {
+        if !(key.starts_with("agy-") || key.starts_with("claude-") || key.starts_with("codex-")) {
             continue;
         }
         if let Ok(n) = read(&e.path())

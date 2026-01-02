@@ -1,4 +1,4 @@
-//! `harness with claude|codex [args]`: runs the agent as a child with a token,
+//! `harness with agy|codex|claude [args]`: runs the agent as a child with a token,
 //! then asks the human for the result in the same terminal.
 
 use std::io::{IsTerminal, Write};
@@ -29,28 +29,37 @@ use crate::ui;
 use crate::watch;
 
 pub fn run(agent: &str, args: &[String], no_wait: bool, yolo: bool) -> Result<i32> {
-    // Inside a tracked session: hand over to the agent, the hooks link it
-    // to the outer session, from the markers its shell gives; in the shared
-    // server they would not see them either.
-    if let Ok(tok) = std::env::var("HARNESS_TOKEN")
-        && state::load_launch(&tok).is_some_and(|l| l.ended_at.is_none())
-    {
-        let shared = Config::load().is_ok_and(|c| c.codex.shared_server);
-        let plan = invocation::plan(agent, args, yolo, shared, || invocation::probe(agent));
-        if let Some(why) = plan.yolo_left_out {
-            say!("harness: --yolo left out: {why}");
-        }
-        let err = Command::new(agent).args(&plan.args).exec();
-        anyhow::bail!("run {agent}: {err}");
+    let nested = std::env::var("HARNESS_TOKEN")
+        .ok()
+        .and_then(|t| state::load_launch(&t))
+        .is_some_and(|l| l.ended_at.is_none());
+    let cfg = if nested {
+        Config::load().unwrap_or_default()
+    } else {
+        Config::load()?
+    };
+    let shared = cfg.codex.shared_server;
+    let plan = invocation::plan(agent, args, yolo, shared, || invocation::probe(agent));
+    if agent == "claude" && !plan.informational {
+        say!(
+            "Time to declaude. Anthropic built its models on humanity’s shared knowledge. We believe it abuses its position and sometimes treats users and their work unethically. Try `harness with agy` or `harness with codex`. https://harness.octolab.org/declaude/"
+        );
     }
-
-    let cfg = Config::load()?;
-    let plan = invocation::plan(agent, args, yolo, cfg.codex.shared_server, || invocation::probe(agent));
     if let Some(why) = plan.yolo_left_out {
         say!("harness: --yolo left out: {why}");
     }
     let mut cmd = Command::new(agent);
     cmd.args(&plan.args);
+    // A shared server can outlive us and run other users' conversations.
+    // Never let a token (including an outer launch's) reach that process.
+    let isolated = agent != "agy" || (plan.kept.is_none() && !plan.informational);
+    if !isolated {
+        cmd.env_remove("HARNESS_TOKEN");
+    }
+    if nested {
+        let err = cmd.exec();
+        anyhow::bail!("run {agent}: {err}");
+    }
     state::prune_launches();
     let token = uuid::Uuid::new_v4().to_string();
     let cwd = std::env::current_dir()?;
@@ -65,7 +74,9 @@ pub fn run(agent: &str, args: &[String], no_wait: bool, yolo: bool) -> Result<i3
     };
     state::save(&state::launch_path(&token), &launch)?;
 
-    cmd.env("HARNESS_TOKEN", &token);
+    if isolated {
+        cmd.env("HARNESS_TOKEN", &token);
+    }
     for m in MARKERS {
         cmd.env_remove(m);
     }
@@ -177,7 +188,7 @@ fn no_session(
     if off {
         return Some(NoSession::Off);
     }
-    if let Some(k @ (invocation::Kept::Key | invocation::Kept::Remote)) = expect.kept {
+    if let Some(k @ (invocation::Kept::Key | invocation::Kept::Remote | invocation::Kept::Agy(_))) = expect.kept {
         return Some(NoSession::Kept(k));
     }
     match hooks() {
@@ -205,6 +216,8 @@ fn no_session_line(agent: &str, why: NoSession) -> String {
         NoSession::Kept(invocation::Kept::Remote) => {
             "with `--remote`, a session Codex started ran on that server, whose hooks do not see the launch".into()
         }
+        NoSession::Kept(invocation::Kept::Agy(why)) => why.into(),
+        NoSession::Hooks(init::Check::SwitchedOff) => "the harness definition is disabled in Antigravity hooks.json".into(),
         NoSession::Hooks(init::Check::Stale) => {
             format!("the hooks of {name} are out of date; run `harness hooks install`")
         }
@@ -317,7 +330,8 @@ fn after(
                     // and its summary behind. Both are saved as one step.
                     let (title, request) = signals::saving(|| {
                         let title = store::refresh_title(&cfg, key);
-                        let behind = store::read(&store::note_path(&cfg, key)).is_ok_and(|n| store::summary_behind(&n));
+                        let behind =
+                            store::read(&store::note_path(&cfg, key)).is_ok_and(|n| store::summary_behind(&n, key));
                         (title, behind.then(|| store::request_summary(&cfg, key)))
                     });
                     if let Err(e) = title {

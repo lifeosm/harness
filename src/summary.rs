@@ -312,7 +312,7 @@ fn run(cfg: &Config, key: &str, force: bool, progress: &mut Progress, started: I
     }
     let data = n.data().ok_or_else(|| anyhow!("{key} has no data block"))?;
     let agent = data["agent"].as_str().unwrap_or("claude").to_string();
-    let transcript = data["transcript"].as_str().map(paths::expand);
+    let transcript = store::transcript_path(&data, key);
     let size = transcript
         .as_ref()
         .and_then(|t| std::fs::metadata(t).ok())

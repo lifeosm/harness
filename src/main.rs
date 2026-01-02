@@ -1,6 +1,7 @@
-//! harness: a human marks Claude Code and Codex sessions, and every marked
+//! harness: a human marks Antigravity, Codex and Claude Code sessions, and every marked
 //! session becomes a note in the Logbook.
 
+mod agy;
 mod card;
 mod config;
 mod context;
@@ -39,7 +40,7 @@ use config::Config;
 #[command(
     name = "harness",
     version,
-    about = "Mark Claude Code and Codex sessions; keep them as notes in the Logbook"
+    about = "Mark Antigravity, Codex and Claude Code sessions; keep them as notes in the Logbook"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -53,14 +54,15 @@ enum Cmd {
         /// Accept the proposed project aliases without asking.
         #[arg(long)]
         yes: bool,
-        /// Do not touch the settings of Claude Code and Codex.
+        /// Do not touch the settings of Antigravity, Codex and Claude Code.
         #[arg(long)]
         no_hooks: bool,
     },
     /// Run an agent as a tracked session and ask for the result after it exits.
     ///
     /// The options of harness go before the agent; everything after it goes
-    /// to the agent as is. An interactive Codex session runs with
+    /// to the agent as is. Antigravity CLI runs with `--no-server` to keep
+    /// its hooks with this launch. An explicit `--server` opts out. An interactive Codex session runs with
     /// `--no-daemon`, outside Codex's shared background server, so that its
     /// hooks see the launch; `[codex] shared_server = true` keeps the server,
     /// and the session is not recorded.
@@ -69,14 +71,14 @@ enum Cmd {
         /// Return when the agent exits; the summary is written in the background.
         #[arg(long)]
         no_wait: bool,
-        /// Run the agent without its safety checks: Claude Code with
+        /// Run the agent without its safety checks: Antigravity and Claude Code with
         /// --dangerously-skip-permissions (no permission prompts), Codex with
         /// --dangerously-bypass-approvals-and-sandbox (no approvals and no
         /// sandbox). Only where something else contains the agent.
         #[arg(long)]
         yolo: bool,
-        /// claude or codex.
-        #[arg(value_parser = ["claude", "codex"])]
+        /// agy, codex or claude.
+        #[arg(value_parser = ["agy", "codex", "claude"])]
         agent: String,
         /// Arguments for the agent, as is.
         #[arg(allow_hyphen_values = true)]
@@ -136,10 +138,10 @@ enum Cmd {
     /// Entry point of the hooks; reads the event on stdin.
     #[command(hide = true)]
     Hook {
-        #[arg(value_parser = ["claude", "codex"])]
+        #[arg(value_parser = ["agy", "codex", "claude"])]
         agent: String,
     },
-    /// Install, remove or show the hooks in Claude Code and Codex.
+    /// Install, remove or show the hooks in Antigravity, Codex and Claude Code.
     Hooks {
         #[arg(value_parser = ["install", "uninstall", "status"])]
         action: String,
@@ -167,7 +169,7 @@ fn agent_args_as_is(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString
         .position(|a| !a.to_string_lossy().starts_with('-'))
         .map(|i| i + 2);
     if let Some(i) = agent
-        && matches!(argv[i].to_str(), Some("claude" | "codex"))
+        && matches!(argv[i].to_str(), Some("agy" | "claude" | "codex"))
         && i + 1 < argv.len()
         && !argv[2..i].iter().any(|a| a == "--")
     {
@@ -367,6 +369,9 @@ fn current(cfg: &Config) -> Result<String> {
     }
     let guesses = [
         env("HARNESS_PARENT"),
+        env("ANTIGRAVITY_ROOT_CONVERSATION_ID")
+            .or_else(|| env("ANTIGRAVITY_CONVERSATION_ID"))
+            .map(|id| store::key("agy", &id)),
         env("CLAUDE_CODE_SESSION_ID").map(|id| store::key("claude", &id)),
         env("CODEX_THREAD_ID").map(|id| store::key("codex", &id)),
     ];

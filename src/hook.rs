@@ -1,4 +1,4 @@
-//! `harness hook claude|codex`: SessionStart, Stop and SubagentStart.
+//! `harness hook agy|codex|claude`: CLI lifecycle events.
 //!
 //! A hook never prints, never fails the agent and returns at once. Without a
 //! launcher token, and with `track_all = false`, it does nothing at all.
@@ -16,8 +16,10 @@ use crate::state::{self, Role, Session};
 use crate::store;
 
 /// Environment variables that point to the session a process was started from.
-pub const MARKERS: [&str; 4] = [
+pub const MARKERS: [&str; 6] = [
     "HARNESS_PARENT",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_ROOT_CONVERSATION_ID",
     "CODEX_THREAD_ID",
     "CODEX_SESSION_ID",
     "CLAUDE_CODE_SESSION_ID",
@@ -41,7 +43,7 @@ pub fn disabled() -> bool {
 }
 
 fn handle(agent: &str, input: &str) -> Result<()> {
-    if disabled() || !matches!(agent, "claude" | "codex") {
+    if disabled() || !matches!(agent, "agy" | "claude" | "codex") {
         return Ok(());
     }
     let token = env("HARNESS_TOKEN");
@@ -65,6 +67,9 @@ fn handle(agent: &str, input: &str) -> Result<()> {
         return Ok(());
     }
     let v: Value = serde_json::from_str(input)?;
+    if agent == "agy" {
+        return antigravity(&cfg, &v, token.as_deref());
+    }
     let Some(sid) = v["session_id"].as_str().filter(|s| !s.is_empty()) else {
         return Ok(());
     };
@@ -119,6 +124,64 @@ fn handle(agent: &str, input: &str) -> Result<()> {
     Ok(())
 }
 
+// A server with a stale environment must not claim another launch, even
+// while that launch is still open. Embedded hooks descend from our launcher.
+fn descended_from(mut pid: u32, launcher: u32) -> bool {
+    for _ in 0..32 {
+        if pid <= 1 {
+            break;
+        }
+        if pid == launcher {
+            return true;
+        }
+        let Some((parent, _)) = proc_info(pid) else { break };
+        pid = parent;
+    }
+    false
+}
+
+fn antigravity(cfg: &Config, v: &Value, token: Option<&str>) -> Result<()> {
+    let Some(event) = crate::agy::Event::parse(v) else {
+        return Ok(());
+    };
+    let Some(pid) = reporter() else { return Ok(()) };
+    if token.is_none() && !crate::agy::interactive(pid) {
+        return Ok(());
+    }
+    let _g = state::global_lock()?;
+    if let Some(tok) = token
+        && !state::load_launch(tok)
+            .is_some_and(|l| l.ended_at.is_none() && l.token == tok && descended_from(pid, l.pid))
+    {
+        return Ok(());
+    }
+    let key = store::key("agy", event.id);
+    if event.id != event.root {
+        // The root is explicit, even for nested subagents. Never infer it
+        // from the most recent conversation (there may be several).
+        let root = store::key("agy", event.root);
+        if let Some(owner) = state::load_session(&root)
+            && owner.token.as_deref() == token
+        {
+            store::add_thread(
+                cfg,
+                owner.root.as_deref().unwrap_or(&root),
+                json!({"ref":key,"kind":"subagent"}),
+            )?;
+        }
+        return Ok(());
+    }
+    let model = v["modelName"].as_str().filter(|m| !m.trim().is_empty());
+    let fields = json!({"transcript_path":event.path, "model":model, "cwd":v["cwd"]});
+    let Some(s) = ensure(cfg, "agy", &key, &fields, token)? else {
+        return Ok(());
+    };
+    if event.complete && s.role == Role::Root && nested_in("agy", &key).is_none() && store::create(cfg, &s)? {
+        state::log(&format!("note {key}"));
+    }
+    Ok(())
+}
+
 /// Whether this is the first hook of the launch to report a broken config:
 /// a mark next to the launch record, made once.
 fn first_word(token: &str) -> bool {
@@ -136,6 +199,10 @@ fn ensure(cfg: &Config, agent: &str, key: &str, v: &Value, token: Option<&str>) 
     let path = state::session_path(key);
     if let Some(mut s) = state::load::<Session>(&path) {
         let mut dirty = false;
+        if agent == "agy" && s.model.as_deref() != v["model"].as_str() && v["model"].is_string() {
+            s.model = v["model"].as_str().map(String::from);
+            dirty = true;
+        }
         if s.transcript.is_none()
             && let Some(t) = v["transcript_path"].as_str()
         {
@@ -150,6 +217,11 @@ fn ensure(cfg: &Config, agent: &str, key: &str, v: &Value, token: Option<&str>) 
             }
             store::add_thread(cfg, &r, json!({"ref": key, "kind": "session"}))?;
             return Ok(Some(s));
+        }
+        if agent == "agy" && token.is_none() && s.token.take().is_some() {
+            // A bare track_all resume also owns the new subagents.
+            s.pid = reporter();
+            dirty = true;
         }
         if s.role == Role::Root
             && let Some(tok) = token
@@ -261,8 +333,7 @@ fn ensure(cfg: &Config, agent: &str, key: &str, v: &Value, token: Option<&str>) 
 }
 
 /// The root of the tracked session this process was started from, if any.
-/// The agents put these markers into the environment of shell commands only,
-/// never into the environment of their own hooks, so they are reliable.
+/// Antigravity can also export its own ID to hooks. Ignore a self-reference.
 fn nested_in(agent: &str, key: &str) -> Option<String> {
     parent_marker(agent, key)
         .and_then(|p| state::root_of(&p))
@@ -273,6 +344,9 @@ fn nested_in(agent: &str, key: &str) -> Option<String> {
 fn parent_marker(agent: &str, key: &str) -> Option<String> {
     let candidates = [
         env("HARNESS_PARENT"),
+        env("ANTIGRAVITY_ROOT_CONVERSATION_ID")
+            .or_else(|| env("ANTIGRAVITY_CONVERSATION_ID"))
+            .map(|t| store::key("agy", &t)),
         env("CODEX_THREAD_ID").map(|t| store::key("codex", &t)),
         env("CODEX_SESSION_ID").map(|t| store::key("codex", &t)),
         if agent == "codex" {

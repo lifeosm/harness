@@ -1,4 +1,4 @@
-//! Reading transcripts of Claude Code and Codex. harness never rewrites them;
+//! Reading transcripts of Antigravity CLI, Codex and Claude Code. harness never rewrites them;
 //! the one record it may append, the session tag, is `tag.rs`.
 
 use std::io::{BufRead, BufReader};
@@ -24,7 +24,15 @@ fn lines(path: &Path) -> impl Iterator<Item = Value> {
 pub fn facts(agent: &str, path: &Path) -> Facts {
     let mut f = Facts::default();
     for v in lines(path) {
-        if agent == "codex" {
+        if agent == "agy" {
+            if v["type"] == "PLANNER_RESPONSE"
+                && v["source"] == "MODEL"
+                && v["status"] == "DONE"
+                && let Some(model) = v["model"].as_str()
+            {
+                f.model = Some(model.into());
+            }
+        } else if agent == "codex" {
             let p = &v["payload"];
             match v["type"].as_str() {
                 Some("session_meta") => {
@@ -61,7 +69,9 @@ pub fn facts(agent: &str, path: &Path) -> Facts {
 /// of the thread in Codex's `session_index.jsonl`. Both formats are the
 /// agents' own and change between versions: anything unknown is `None`.
 pub fn session_name(agent: &str, path: &Path, id: &str) -> Option<String> {
-    let name = if agent == "codex" {
+    let name = if agent == "agy" {
+        crate::agy::title(id)
+    } else if agent == "codex" {
         let home = std::env::var_os("CODEX_HOME")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| crate::paths::home().join(".codex"));
@@ -86,7 +96,11 @@ fn codex_name(index: &Path, id: &str) -> Option<String> {
 pub fn dialogue(agent: &str, path: &Path) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for v in lines(path) {
-        if agent == "codex" {
+        if agent == "agy" {
+            if let Some((role, text)) = crate::agy::message(&v) {
+                push(&mut out, role, text);
+            }
+        } else if agent == "codex" {
             let p = &v["payload"];
             if v["type"] != "response_item" || p["type"] != "message" {
                 continue;

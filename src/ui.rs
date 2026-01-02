@@ -97,6 +97,11 @@ pub const DANGER: Accent = Accent {
     ansi256: 197,
     ansi16: 91,
 };
+pub const AGY: Accent = Accent {
+    rgb: (0xbe, 0x98, 0xff),
+    ansi256: 147,
+    ansi16: 95,
+};
 pub const CLAUDE: Accent = Accent {
     rgb: (0xff, 0xa9, 0x4d),
     ansi256: 215,

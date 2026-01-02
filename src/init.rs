@@ -58,7 +58,7 @@ pub struct Ctx {
     pub home: PathBuf,
     pub fetch: PathBuf,
     pub config: PathBuf,
-    pub agents: [(&'static str, PathBuf); 2],
+    pub agents: [(&'static str, PathBuf); 3],
     /// The harness the hook commands run, or why there is none.
     pub bin: std::result::Result<String, String>,
     /// Whether to install the hooks; `--no-hooks` only checks them.
@@ -170,25 +170,37 @@ pub fn execute(ctx: &Ctx, term: &mut dyn Term) -> Result<()> {
             why: "store a key for the summaries".into(),
         });
     }
+    let mut disabled = false;
     let stale: Vec<&str> = ctx
         .agents
         .iter()
         .filter(|(agent, path)| {
-            ctx.bin
-                .as_ref()
-                .is_ok_and(|b| check(agent, path, b) != Check::Installed)
+            ctx.bin.as_ref().is_ok_and(|b| match check(agent, path, b) {
+                Check::SwitchedOff => {
+                    disabled = true;
+                    false
+                }
+                Check::Installed => false,
+                _ => true,
+            })
         })
         .map(|(agent, _)| agent_name(agent))
         .collect();
     if !stale.is_empty() {
         steps.push(Step {
             command: "harness hooks install".into(),
-            why: format!("the hooks of {} are missing or out of date", stale.join(" and ")),
+            why: format!("the hooks of {} are missing or out of date", stale.join(", ")),
+        });
+    }
+    if disabled {
+        steps.push(Step {
+            command: "Antigravity".into(),
+            why: "the harness definition is disabled in hooks.json".into(),
         });
     }
     steps.extend(codex_review(&hooks));
     steps.push(Step {
-        command: "harness with claude".into(),
+        command: "harness with agy".into(),
         why: "start a tracked session (or `harness with codex`)".into(),
     });
     finish(term, m, &rows, &steps)
@@ -760,10 +772,59 @@ pub fn remove_hooks(hooks: &mut Map<String, Value>) -> usize {
     removed
 }
 
-/// Changes the `hooks` object of a settings file. The file is written, after
+// Antigravity uses a named definition and flat event lists. Never replace
+// the definition as a whole: it may be disabled or contain other handlers.
+const AGY_EVENTS: [&str; 3] = ["SessionStart", "PreInvocation", "Stop"];
+
+fn section(agent: &str) -> &'static str {
+    if agent == "agy" { "harness" } else { "hooks" }
+}
+
+fn agy_handler(h: &Value) -> bool {
+    is_ours(h) && h["command"].as_str().is_some_and(|cmd| cmd.ends_with(" hook agy"))
+}
+
+fn add_agy(hooks: &mut Map<String, Value>, command: &str) -> Result<bool> {
+    let mut had = false;
+    for event in AGY_EVENTS {
+        let list = hooks
+            .entry(event)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .with_context(|| format!("harness.{event} is not a list"))?;
+        let mut found = false;
+        for h in list.iter_mut().filter(|h| agy_handler(h)) {
+            h["type"] = json!("command");
+            h["command"] = json!(command);
+            found = true;
+        }
+        had |= found;
+        if !found {
+            list.push(json!({"type":"command", "command":command, "timeout":10}));
+        }
+    }
+    Ok(had)
+}
+
+fn remove_agy(hooks: &mut Map<String, Value>) -> usize {
+    let mut removed = 0;
+    for event in AGY_EVENTS {
+        if let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) {
+            let before = list.len();
+            list.retain(|h| !agy_handler(h));
+            removed += before - list.len();
+            if before > 0 && list.is_empty() {
+                hooks.remove(event);
+            }
+        }
+    }
+    removed
+}
+
+/// Changes the named hooks object of a settings file. The file is written, after
 /// a copy of it, only when its value changes: a file formatted by hand that
 /// already says the same is left as it is.
-fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>) -> Result<Edit> {
+fn edit_json(path: &Path, section: &str, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>) -> Result<Edit> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".into(),
@@ -775,14 +836,14 @@ fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>)
         .as_object_mut()
         .with_context(|| format!("{} is not an object", paths::abbrev(path)))?;
     // An empty `hooks` the file had stays; one this left empty goes.
-    let had_empty = obj.get("hooks").and_then(Value::as_object).is_some_and(Map::is_empty);
-    let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
+    let had_empty = obj.get(section).and_then(Value::as_object).is_some_and(Map::is_empty);
+    let hooks = obj.entry(section).or_insert_with(|| json!({}));
     let hooks = hooks
         .as_object_mut()
-        .with_context(|| format!("hooks in {} is not an object", paths::abbrev(path)))?;
+        .with_context(|| format!("{section} in {} is not an object", paths::abbrev(path)))?;
     f(hooks).with_context(|| paths::abbrev(path))?;
     if hooks.is_empty() && !had_empty {
-        obj.remove("hooks");
+        obj.remove(section);
     }
     if root == before {
         return Ok(Edit {
@@ -794,8 +855,17 @@ fn edit_json(path: &Path, f: impl FnOnce(&mut Map<String, Value>) -> Result<()>)
     let mut backup = None;
     if path.exists() {
         backup = Some(
-            paths::backup(&backups(), &file_name(path), text.as_bytes(), mode_of(path))
-                .with_context(|| format!("back up {}; it is left as it was", paths::abbrev(path)))?,
+            paths::backup(
+                &backups(),
+                &if section == "harness" {
+                    format!("agy-{}", file_name(path))
+                } else {
+                    file_name(path)
+                },
+                text.as_bytes(),
+                mode_of(path),
+            )
+            .with_context(|| format!("back up {}; it is left as it was", paths::abbrev(path)))?,
         );
     }
     paths::write_atomic(path, &new)?;
@@ -825,15 +895,23 @@ pub struct HookStep {
 }
 
 /// The settings file of each agent.
-fn settings() -> [(&'static str, PathBuf); 2] {
-    [("claude", paths::claude_settings()), ("codex", paths::codex_hooks())]
+fn settings() -> [(&'static str, PathBuf); 3] {
+    [
+        ("agy", paths::agy_hooks()),
+        ("codex", paths::codex_hooks()),
+        ("claude", paths::claude_settings()),
+    ]
 }
 
 /// Puts the hooks of one agent, `<bin> hook <agent>`, into its settings.
 fn install_one(agent: &'static str, path: &Path, bin: &str) -> Result<HookStep> {
     let command = format!("{bin} hook {agent}");
     let mut had = false;
-    let edit = edit_json(path, |h| {
+    let edit = edit_json(path, section(agent), |h| {
+        if agent == "agy" {
+            had = add_agy(h, &command)?;
+            return Ok(());
+        }
         had = h
             .values()
             .flat_map(|g| g.as_array().into_iter().flatten())
@@ -870,8 +948,8 @@ fn uninstall_one(agent: &'static str, path: &Path) -> Result<HookStep> {
     if !path.exists() {
         return Ok(step);
     }
-    let edit = edit_json(path, |h| {
-        step.removed = remove_hooks(h);
+    let edit = edit_json(path, section(agent), |h| {
+        step.removed = if agent == "agy" { remove_agy(h) } else { remove_hooks(h) };
         step.others = !h.is_empty();
         Ok(())
     })?;
@@ -902,6 +980,7 @@ pub enum Check {
     /// Some are there, but `install` would change them: a stale command,
     /// say a versioned Cellar path, or an event without one.
     Stale,
+    SwitchedOff,
     Missing,
 }
 
@@ -911,7 +990,16 @@ pub fn check(agent: &str, path: &Path, bin: &str) -> Check {
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
         return Check::Stale;
     };
-    let hooks = v["hooks"].as_object().cloned().unwrap_or_default();
+    let hooks = v[section(agent)].as_object().cloned().unwrap_or_default();
+    if agent == "agy" {
+        let mut after = hooks.clone();
+        return match add_agy(&mut after, &format!("{bin} hook agy")) {
+            Ok(false) => Check::Missing,
+            Ok(true) if after == hooks && v["harness"]["enabled"] == false => Check::SwitchedOff,
+            Ok(true) if after == hooks => Check::Installed,
+            _ => Check::Stale,
+        };
+    }
     let ours = hooks
         .values()
         .flat_map(|g| g.as_array().cloned().unwrap_or_default())
@@ -995,28 +1083,43 @@ pub fn codex_trust(hooks: &Path) -> Trust {
 
 /// How the hooks of `agent` stand, as `harness hooks status` judges them.
 pub fn hooks_of(agent: &str) -> Check {
-    let path = if agent == "codex" {
+    let path = if agent == "agy" {
+        paths::agy_hooks()
+    } else if agent == "codex" {
         paths::codex_hooks()
     } else {
         paths::claude_settings()
     };
     match hook_bin() {
         Ok(bin) => check(agent, &path, &bin),
-        // No path to compare with: only whether any harness hook is there.
+        Err(_) if agent == "agy" => {
+            let v: Value = state::load(&path).unwrap_or_default();
+            if check(agent, &path, "harness") == Check::Missing {
+                Check::Missing
+            } else if v["harness"]["enabled"] == false {
+                Check::SwitchedOff
+            } else {
+                Check::Stale
+            }
+        }
         Err(_) if check(agent, &path, "harness") == Check::Missing => Check::Missing,
         Err(_) => Check::Installed,
     }
 }
 
 pub fn agent_name(agent: &str) -> &'static str {
-    if agent == "codex" { "Codex" } else { "Claude Code" }
+    match agent {
+        "agy" => "Antigravity",
+        "codex" => "Codex",
+        _ => "Claude Code",
+    }
 }
 
 /// A step on the hooks of one agent, or the agent, its file and the error.
 type HookResult = std::result::Result<HookStep, (&'static str, PathBuf, String)>;
 
 /// Installs the hooks of every agent; one that fails leaves the others.
-fn install_all(agents: &[(&'static str, PathBuf); 2], bin: &std::result::Result<String, String>) -> Vec<HookResult> {
+fn install_all(agents: &[(&'static str, PathBuf); 3], bin: &std::result::Result<String, String>) -> Vec<HookResult> {
     agents
         .iter()
         .map(|(agent, path)| match bin {
@@ -1072,7 +1175,7 @@ fn hooks_command(
     action: &str,
     mode: ui::Mode,
     term: &mut dyn Term,
-    agents: &[(&'static str, PathBuf); 2],
+    agents: &[(&'static str, PathBuf); 3],
     bin: &std::result::Result<String, String>,
 ) -> Result<()> {
     term.line(&report::header(mode, &format!("hooks {action}")));
@@ -1114,13 +1217,17 @@ pub fn status() -> Result<()> {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|_| "{}".into());
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let mut found = Vec::new();
-        for e in EVENTS {
-            let has = v["hooks"][e]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|g| g["hooks"].as_array().cloned().unwrap_or_default())
-                .any(|h| is_ours(&h));
+        for e in if agent == "agy" { AGY_EVENTS } else { EVENTS } {
+            let has = if agent == "agy" {
+                v["harness"][e].as_array().is_some_and(|hs| hs.iter().any(agy_handler))
+            } else {
+                v["hooks"][e]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|g| g["hooks"].as_array().cloned().unwrap_or_default())
+                    .any(|h| is_ours(&h))
+            };
             if has {
                 found.push(e);
             }
@@ -1130,14 +1237,10 @@ pub fn status() -> Result<()> {
         } else {
             found.join(", ")
         };
-        let stale = !found.is_empty()
-            && bin
-                .as_deref()
-                .is_some_and(|b| check(agent, &path, b) != Check::Installed);
-        let hint = if stale {
-            "; out of date, run `harness hooks install`"
-        } else {
-            ""
+        let hint = match bin.as_deref().map(|b| check(agent, &path, b)) {
+            Some(Check::SwitchedOff) => "; disabled",
+            Some(Check::Stale) => "; out of date, run `harness hooks install`",
+            _ => "",
         };
         println!("hooks    {}: {list}{hint}", paths::abbrev(&path));
     }
@@ -1309,7 +1412,7 @@ mod tests {
         unsafe { std::env::set_var("HARNESS_STATE", dir.path().join("state")) };
         let path = dir.path().join("hooks.json");
         let cmd = "/opt/homebrew/bin/harness hook codex";
-        let made = edit_json(&path, |h| {
+        let made = edit_json(&path, "hooks", |h| {
             add_hooks(h, cmd).unwrap();
             Ok(())
         })
@@ -1321,7 +1424,7 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let compact = serde_json::to_string(&v).unwrap();
         std::fs::write(&path, &compact).unwrap();
-        let again = edit_json(&path, |h| {
+        let again = edit_json(&path, "hooks", |h| {
             add_hooks(h, cmd).unwrap();
             Ok(())
         })
@@ -1331,7 +1434,7 @@ mod tests {
         assert!(!backups().exists());
         // Broken JSON is an error, and the file stays as it was.
         std::fs::write(&path, "{\"hooks\": ").unwrap();
-        assert!(edit_json(&path, |_| Ok(())).is_err());
+        assert!(edit_json(&path, "hooks", |_| Ok(())).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"hooks\": ");
     }
 
@@ -1449,9 +1552,9 @@ path = "~/Development/contrib/golang/tools"
         let path = dir.path().join("settings.json");
         let v0 = "{\"model\": \"x\"}";
         std::fs::write(&path, v0).unwrap();
-        edit_json(&path, |h| add_hooks(h, "/a/harness hook claude")).unwrap();
+        edit_json(&path, "hooks", |h| add_hooks(h, "/a/harness hook claude")).unwrap();
         let v1 = std::fs::read_to_string(&path).unwrap();
-        edit_json(&path, |h| {
+        edit_json(&path, "hooks", |h| {
             remove_hooks(h);
             Ok(())
         })
@@ -1546,8 +1649,9 @@ path = "~/Development/contrib/golang/tools"
                 fetch: h.join("no-fetch.toml"),
                 config: h.join(".config/harness/config.toml"),
                 agents: [
-                    ("claude", h.join(".claude/settings.json")),
+                    ("agy", h.join(".gemini/config/hooks.json")),
                     ("codex", h.join(".codex/hooks.json")),
+                    ("claude", h.join(".claude/settings.json")),
                 ],
                 bin: Ok("/opt/homebrew/bin/harness".into()),
                 hooks: true,
@@ -1656,14 +1760,16 @@ path = "~/Development/contrib/golang/tools"
   ✔ config   created    ~/.config/harness/config.toml
              names      2 rules, 1 alias
   ✔ logbook  created    ~/Reflection/Logbook · 10 files
-  ✔ hooks    created    Claude Code  ~/.claude/settings.json
-             command    /opt/homebrew/bin/harness hook claude
+  ✔ hooks    created    Antigravity  ~/.gemini/config/hooks.json
+             command    /opt/homebrew/bin/harness hook agy
   ✔ hooks    created    Codex        ~/.codex/hooks.json
              command    /opt/homebrew/bin/harness hook codex
+  ✔ hooks    created    Claude Code  ~/.claude/settings.json
+             command    /opt/homebrew/bin/harness hook claude
 
   [NEXT] harness key set openai   store a key for the summaries
          /hooks                   in Codex: if it asks, review and trust the harness hooks
-         harness with claude      start a tracked session (or `harness with codex`)"
+         harness with agy         start a tracked session (or `harness with codex`)"
         );
     }
 
@@ -1683,10 +1789,11 @@ path = "~/Development/contrib/golang/tools"
     config   unchanged  ~/.config/harness/config.toml
              problem    @Development://x names 2 directories: ~/Development/private/you/x, ~/Development/public/me/x; give one an explicit alias
     logbook  unchanged  ~/Reflection/Logbook
-    hooks    unchanged  Claude Code  ~/.claude/settings.json
+    hooks    unchanged  Antigravity  ~/.gemini/config/hooks.json
     hooks    unchanged  Codex        ~/.codex/hooks.json
+    hooks    unchanged  Claude Code  ~/.claude/settings.json
 
-  [NEXT] harness with claude   start a tracked session (or `harness with codex`)"
+  [NEXT] harness with agy   start a tracked session (or `harness with codex`)"
         );
         // Colour dims the rows that changed nothing.
         let h = Home::new();
@@ -1739,13 +1846,15 @@ path = "~/Development/contrib/golang/tools"
              file       ~/.config/harness/config.toml
              backup     ~/.local/state/harness/backups/config.toml.<stamp>
   ✔ logbook  created    ~/Reflection/Logbook · 10 files
-  ✔ hooks    created    Claude Code  ~/.claude/settings.json
-             command    /opt/homebrew/bin/harness hook claude
+  ✔ hooks    created    Antigravity  ~/.gemini/config/hooks.json
+             command    /opt/homebrew/bin/harness hook agy
   ✔ hooks    created    Codex        ~/.codex/hooks.json
              command    /opt/homebrew/bin/harness hook codex
+  ✔ hooks    created    Claude Code  ~/.claude/settings.json
+             command    /opt/homebrew/bin/harness hook claude
 
-  [NEXT] /hooks                in Codex: if it asks, review and trust the harness hooks
-         harness with claude   start a tracked session (or `harness with codex`)"
+  [NEXT] /hooks             in Codex: if it asks, review and trust the harness hooks
+         harness with agy   start a tracked session (or `harness with codex`)"
         );
     }
 
@@ -1770,8 +1879,8 @@ path = "~/Development/contrib/golang/tools"
              write it   harness init --yes
   ✔ logbook  created    ~/Reflection/Logbook · 10 files
 
-  [NEXT] harness hooks install   the hooks of Claude Code and Codex are missing or out of date
-         harness with claude     start a tracked session (or `harness with codex`)"
+  [NEXT] harness hooks install   the hooks of Antigravity, Codex, Claude Code are missing or out of date
+         harness with agy        start a tracked session (or `harness with codex`)"
         );
     }
 
@@ -1793,13 +1902,15 @@ path = "~/Development/contrib/golang/tools"
             "  ✔ config   created    ~/.config/harness/config.toml
              names      2 rules, 1 alias
   ✔ logbook  created    ~/Reflection/Logbook · 10 files
-  ✔ hooks    created    Claude Code  ~/.claude/settings.json
-             command    /opt/homebrew/bin/harness hook claude
+  ✔ hooks    created    Antigravity  ~/.gemini/config/hooks.json
+             command    /opt/homebrew/bin/harness hook agy
   ✘ hooks    failed     Codex        ~/.codex/hooks.json
              error      parse ~/.codex/hooks.json: EOF while parsing a value at line 1 column 10
+  ✔ hooks    created    Claude Code  ~/.claude/settings.json
+             command    /opt/homebrew/bin/harness hook claude
 
   [NEXT] harness hooks install   the hooks of Codex are missing or out of date
-         harness with claude     start a tracked session (or `harness with codex`)"
+         harness with agy        start a tracked session (or `harness with codex`)"
         );
     }
 
@@ -1826,24 +1937,30 @@ path = "~/Development/contrib/golang/tools"
             out,
             "◢ harness hooks install
 
-  ✔ hooks    created    Claude Code  ~/.claude/settings.json
-             command    /opt/homebrew/bin/harness hook claude
+  ✔ hooks    created    Antigravity  ~/.gemini/config/hooks.json
+             command    /opt/homebrew/bin/harness hook agy
   ✔ hooks    created    Codex        ~/.codex/hooks.json
              command    /opt/homebrew/bin/harness hook codex
+  ✔ hooks    created    Claude Code  ~/.claude/settings.json
+             command    /opt/homebrew/bin/harness hook claude
 
   [NEXT] /hooks   in Codex: if it asks, review and trust the harness hooks
 ◢ harness hooks install
 
-    hooks    unchanged  Claude Code  ~/.claude/settings.json
+    hooks    unchanged  Antigravity  ~/.gemini/config/hooks.json
     hooks    unchanged  Codex        ~/.codex/hooks.json
+    hooks    unchanged  Claude Code  ~/.claude/settings.json
 ◢ harness hooks uninstall
 
-  ✔ hooks    removed    Claude Code  ~/.claude/settings.json
+  ✔ hooks    removed    Antigravity  ~/.gemini/config/hooks.json
              handlers   3
-             backup     ~/.local/state/harness/backups/settings.json.<stamp>
+             backup     ~/.local/state/harness/backups/agy-hooks.json.<stamp>
   ✔ hooks    removed    Codex        ~/.codex/hooks.json
              handlers   3
              backup     ~/.local/state/harness/backups/hooks.json.<stamp>
+  ✔ hooks    removed    Claude Code  ~/.claude/settings.json
+             handlers   3
+             backup     ~/.local/state/harness/backups/settings.json.<stamp>
 
   [NEXT] /hooks   in Codex: the hooks after them moved, so it may ask to trust them again"
         );
@@ -1875,7 +1992,7 @@ path = "~/Development/contrib/golang/tools"
         std::fs::write(state.join("backups"), "").unwrap();
         let settings = h.path().join("settings.json");
         std::fs::write(&settings, "{\"model\": \"x\"}").unwrap();
-        let e = edit_json(&settings, |h| add_hooks(h, "/a/harness hook claude")).unwrap_err();
+        let e = edit_json(&settings, "hooks", |h| add_hooks(h, "/a/harness hook claude")).unwrap_err();
         assert!(format!("{e:#}").contains("back up"), "{e:#}");
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{\"model\": \"x\"}");
         // The config too: its row fails and it keeps its bytes.
@@ -1964,5 +2081,30 @@ path = "~/Development/contrib/golang/tools"
             Trust::Fine,
             "a config that does not read says nothing"
         );
+    }
+    #[test]
+    fn agy_preserves_disabled_definitions_and_neighbouring_commands() {
+        let h = Home::new();
+        let path = h.path().join("hooks.json");
+        let foreign = json!({"type":"command","command":"other"});
+        let original =
+            json!({"custom":{"enabled":false},"harness":{"enabled":false,"Stop":[foreign],"PostInvocation":[]}});
+        std::fs::write(&path, original.to_string()).unwrap();
+        let step = install_one("agy", &path, "/a/harness").unwrap();
+        assert_eq!(step.state, State::Created);
+        assert_eq!(check("agy", &path, "/a/harness"), Check::SwitchedOff);
+        assert_eq!(install_one("agy", &path, "/a/harness").unwrap().state, State::Unchanged);
+        assert_eq!(install_one("agy", &path, "/b/harness").unwrap().state, State::Updated);
+        let v: Value = state::load(&path).unwrap();
+        assert_eq!(v["harness"]["Stop"][0], foreign);
+        assert_eq!(v["harness"]["Stop"][1]["command"], "/b/harness hook agy");
+        assert_eq!(uninstall_one("agy", &path).unwrap().removed, 3);
+        assert_eq!(state::load::<Value>(&path).unwrap(), original);
+        assert_eq!(check("agy", &path, "/b/harness"), Check::Missing);
+        assert_eq!(uninstall_one("agy", &path).unwrap().state, State::Unchanged);
+        let malformed = r#"{"harness":{"Stop":"invalid"}}"#;
+        std::fs::write(&path, malformed).unwrap();
+        assert!(install_one("agy", &path, "/a/harness").is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), malformed);
     }
 }

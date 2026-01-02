@@ -22,7 +22,7 @@ const MAX_BYTES: u64 = 32 * 1024;
 
 pub const BUILTIN: &str = "\
 You summarize one working session between a human and a coding agent \
-(Claude Code or Codex) for the human's personal knowledge base. \
+for the human's personal knowledge base. \
 The note shows the fields under the headings {{headings}}: write every field \
 in the language of these headings. Use only facts from the transcript; \
 do not guess.

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-harness is a thin harness for Claude Code and Codex: it marks sessions with a
+harness is a thin harness for Antigravity CLI and Codex, with Claude Code compatibility: it marks sessions with a
 human verdict and keeps them as notes; causes and better rules, skills and
 prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 
@@ -10,7 +10,8 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
   sessions and tags Claude sessions with the verdict, nothing more.
   Causes, the weekly review and the success rate are plans, and samples of
   them say so.
-- State facts about Claude Code and Codex only after checking their
+- Antigravity CLI and the Claude launch warning are in the source build only until the next release. Keep previews labelled. The Antigravity hook file is shared with App and IDE. Accept only CLI logs bound to their conversation ID and never write to them.
+- State facts about Antigravity CLI, Codex and Claude Code only after checking their
   documentation; their storage formats change between versions.
 - harness reads transcripts and never rewrites them; after the card it may
   append one metadata record to a Claude Code transcript, the session tag
@@ -22,8 +23,8 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 ## The CLI
 
 - `cargo test` runs the unit tests; `cargo clippy --all-targets` must be clean.
-- `tests/e2e.sh` runs the real `claude` and `codex` on temporary configs;
-  with `HARNESS_OPENAI_API_KEY` set it also checks the summary.
+- `tests/e2e.sh` runs the real `agy`, `codex` and `claude` on temporary configs;
+  with an OpenAI key in the keychain or `HARNESS_OPENAI_API_KEY` it also checks summaries.
 - A hook must stay silent and fast and always exit 0: it runs in every
   session of the user, tracked or not.
 - The verdict card and the summary watch are pure state and view

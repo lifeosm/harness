@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# End-to-end test of harness with the real Claude Code and Codex CLIs.
+# End-to-end test of harness with the real Antigravity, Codex and Claude Code CLIs.
 #
 # Everything runs on temporary configs: a sandbox config, Logbook and state,
-# hooks passed by `claude --settings` and `codex -c`, a fresh CODEX_HOME. Your settings, your
+# workspace hooks for agy, hooks passed by `claude --settings` and `codex -c`, a fresh CODEX_HOME. Your settings, your
 # Logbook and your hook trust are not touched. It spends a few cheap model
-# calls (claude-haiku-5-5, gpt-6-luna low).
+# calls (the default agy model, claude-haiku-5-5, gpt-6-luna low).
 #
 #   tests/e2e.sh                      # hooks, threads, the launcher question
 #   HARNESS_OPENAI_API_KEY=… tests/e2e.sh   # and the summary through the API
 #
-# Needs: claude, codex, expect, a built target/debug/harness.
+# Needs: signed-in agy, claude, codex, expect, a built target/debug/harness.
 
 set -euo pipefail
+unset HARNESS_TOKEN HARNESS_PARENT CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CODEX_SESSION_ID
+unset ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_ROOT_CONVERSATION_ID
+agy login --status >/dev/null || { echo "Sign in to agy before testing." >&2; exit 1; }
+printf 'agy %s, %s, %s\n' "$(agy --version)" "$(codex --version)" "$(claude --version)"
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=$root/target/debug/harness
@@ -73,16 +77,18 @@ cd "$work"
 # harness handler where it stands and a foreign hook after it, a reinstall
 # writes nothing, a symlink stays one.
 hk=$sandbox/hk
-hooks_env=(env HARNESS_STATE="$hk/state" HARNESS_CLAUDE_SETTINGS="$hk/claude.json" HARNESS_CODEX_HOOKS="$hk/codex-link.json")
+hooks_env=(env HARNESS_AGY_HOOKS="$hk/agy.json" HARNESS_STATE="$hk/state" HARNESS_CLAUDE_SETTINGS="$hk/claude.json" HARNESS_CODEX_HOOKS="$hk/codex-link.json")
 mkdir -p "$hk"
 printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"%s hook codex","timeout":10,"statusMessage":"LifeOS Harness"}]},{"hooks":[{"type":"command","command":"/x/other"}]}]}}\n' "$bin" >"$hk/codex.json"
 ln -s codex.json "$hk/codex-link.json"
 "${hooks_env[@]}" "$bin" hooks install >/dev/null || fail "hooks install"
-first=$(cat "$hk/claude.json" "$hk/codex.json")
+first=$(cat "$hk/agy.json" "$hk/claude.json" "$hk/codex.json")
+mkdir -p "$work/.agents"
+cp "$hk/agy.json" "$work/.agents/hooks.json"
 copies=$(ls "$hk/state/backups" | wc -l)
 out=$("${hooks_env[@]}" "$bin" hooks install) || fail "hooks install again"
 grep -q 'hooks    unchanged  Codex' <<<"$out" || fail "a reinstall is not unchanged"
-[ "$(cat "$hk/claude.json" "$hk/codex.json")" = "$first" ] || fail "a reinstall rewrote a file"
+[ "$(cat "$hk/agy.json" "$hk/claude.json" "$hk/codex.json")" = "$first" ] || fail "a reinstall rewrote a file"
 [ "$(ls "$hk/state/backups" | wc -l)" -eq "$copies" ] || fail "a reinstall made a backup"
 [ -L "$hk/codex-link.json" ] || fail "the symlinked settings file became a regular file"
 python3 - "$hk/codex.json" "$bin hook codex" <<'EOP' || fail "a hook moved"
@@ -95,7 +101,7 @@ out=$("${hooks_env[@]}" "$bin" hooks status) || fail "hooks status"
 grep -q 'codex-link.json: SessionStart, Stop, SubagentStart$' <<<"$out" || fail "hooks status: $out"
 "${hooks_env[@]}" "$bin" hooks uninstall >/dev/null || fail "hooks uninstall"
 out=$("${hooks_env[@]}" "$bin" hooks status) || fail "hooks status"
-[ "$(grep -c ': none$' <<<"$out")" -eq 2 ] || fail "hooks left after uninstall: $out"
+[ "$(grep -c ': none$' <<<"$out")" -eq 3 ] || fail "hooks left after uninstall: $out"
 # A reader that is gone ends the output quietly, as for any Unix tool.
 python3 - "$bin" <<'EOP' || fail "a closed pipe is not a quiet end"
 import os, signal, subprocess, sys
@@ -129,7 +135,8 @@ lassign [wait] pid spawnid os_error value
 exit $value
 EOF
 code=0
-(cd "$work" && HARNESS_STATE="$sandbox/state-0b" PATH="$sandbox/fake:$PATH" TERM=dumb expect "$sandbox/term.exp" "$bin" with claude >/dev/null) || code=$?
+(cd "$work" && HARNESS_STATE="$sandbox/state-0b" PATH="$sandbox/fake:$PATH" TERM=dumb expect "$sandbox/term.exp" "$bin" with claude >"$sandbox/tty") || code=$?
+[ "$(grep -c 'Time to declaude.*https://harness.octolab.org/declaude/' "$sandbox/tty")" -eq 1 ] || fail "TTY warning"
 [ "$code" -eq 7 ] || fail "SIGTERM at the question: exit $code, not the agent's 7"
 grep -q '"marked_at": null' "$stream"/claude-0b0b0b0b-*.md || fail "SIGTERM at the question changed the note"
 rm -f "$stream"/claude-0b0b0b0b-*.md
@@ -139,6 +146,7 @@ ok "a SIGTERM at the question keeps the agent's exit code and the note"
 # and keeps the agent's exit code.
 err=$(HARNESS_STATE="$sandbox/state-0c" HARNESS_CLAUDE_SETTINGS="$sandbox/no-hooks.json" "$bin" with claude -p \
   --setting-sources local --model claude-haiku-5-5 "Reply OK" </dev/null 2>&1 >/dev/null) || fail "a launch without hooks failed"
+[ "$(grep -c 'Time to declaude.*https://harness.octolab.org/declaude/' <<<"$err")" -eq 1 ] || fail "print warning"
 grep -q 'no session linked to this launch of Claude Code: the hooks of Claude Code are not installed' <<<"$err" ||
   fail "no line for a launch without hooks: $err"
 ok "a launch without hooks says why it recorded no session"
@@ -190,11 +198,11 @@ ok "session holds the resume command"
 
 # 4. harness mark and harness wip.
 key=$(basename "$note" .md)
-"$bin" wip | grep -q "${key:0:15}" || fail "wip does not list the claude session"
+grep -q "${key:0:15}" <<<"$("$bin" wip)" || fail "wip does not list the claude session"
 "$bin" mark success "${key#claude-}" >/dev/null
 grep -q '^result: success$' "$note" || fail "mark"
 [ "$(tags "$note" | tail -1)" = success ] || fail "mark did not replace harness's own tag"
-"$bin" wip | grep -q "${key:0:15}" && fail "wip lists a marked session"
+grep -q "${key:0:15}" <<<"$("$bin" wip)" && fail "wip lists a marked session"
 ok "mark by id prefix; wip lists only sessions in progress"
 
 # mark and the launcher have started background summaries; wait for them.
@@ -203,7 +211,7 @@ for n in "$note" "$cnote"; do
 done
 
 # 5. The summary, when a key is given.
-if [ -n "${HARNESS_OPENAI_API_KEY:-}" ]; then
+if "$bin" key status | grep -E '^openai: (keychain|environment)$' >/dev/null; then
   "$bin" summarize --pending >/dev/null || fail "summarize --pending"
   grep -q '"status": "done"' "$note" || fail "summary status"
   grep -q '"status": "done"' "$cnote" || fail "summary status of the codex note"
@@ -217,7 +225,7 @@ if [ -n "${HARNESS_OPENAI_API_KEY:-}" ]; then
   grep -q '^> \[!' "$note" && fail "the pending line stayed in the note"
   ok "summary written through the API, with what it saw, used and cost"
 else
-  echo "skip - summary (no HARNESS_OPENAI_API_KEY)"
+  echo "skip - summary (no OpenAI key)"
 fi
 
 # 6. A session resumed from inside another tracked session becomes its thread:
@@ -256,3 +264,30 @@ grep -q '^result: success$' "$note" || fail "the verdict changed on Enter"
 [ "$(tags "$note" | tail -1)" = success ] || fail "the tag is not the verdict kept"
 [ "$(ls "$stream"/claude-*.md | wc -l)" -eq 2 ] || fail "the resumed session got a note of its own"
 ok "a session resumed from its note lands in the same note and keeps its verdict"
+
+# 8. agy reads workspace hooks in this directory only. Keep the real sign-in
+# and set trust for this invocation alone. Its own conversation history, like
+# Claude's, remains available for resume.
+agy_args=(--settings "{\"trustedWorkspaces\":[\"$(pwd -P)\"]}" --print-timeout 90s)
+printf 'Answer briefly.\n' >"$work/GEMINI.md"
+"$bin" with agy "${agy_args[@]}" --output-format json -p "Reply only LIME" </dev/null >"$sandbox/agy.out" 2>"$sandbox/agy.err" || fail "agy print"
+[ ! -s "$sandbox/agy.err" ] || fail "unexpected stderr from agy: $(cat "$sandbox/agy.err")"
+id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["conversation_id"])' <"$sandbox/agy.out")
+anote="$stream/agy-$id.md"
+grep -q "^session: harness with agy --conversation $id$" "$anote" || fail "agy resume command"
+grep -q '^result: wip' "$anote" || fail "agy default verdict"
+grep -q 'GEMINI.md": "sha256:' "$anote" || fail "agy rules"
+grep -q '"model": ".' "$anote" || fail "agy model"
+grep -q "agy-${id:0:8}" <<<"$("$bin" wip)" || fail "agy wip"
+uid=$(grep '^uid:' "$anote")
+TERM=dumb expect "$sandbox/ask.exp" "$bin" with agy "${agy_args[@]}" --conversation "$id" -p "Reply only MINT" >"$sandbox/agy.tty"
+grep -q '^result: failure' "$anote" && grep -q '"why": "wrong answer"' "$anote" || fail "agy failure"
+[ "$(grep '^uid:' "$anote")" = "$uid" ] && [ "$(ls "$stream"/agy-*.md | wc -l)" -eq 1 ] || fail "agy resume created a new note"
+"$bin" mark wip "agy -r $id" >/dev/null
+"$bin" mark success "agy --resume $id" >/dev/null
+grep -q '^result: success' "$anote" || fail "agy mark"
+if "$bin" key status | grep -E '^openai: (keychain|environment)$' >/dev/null; then
+  for _ in $(seq 60); do grep -q '"status": "done"' "$anote" && break; sleep 2; done
+  grep -q '"status": "done"' "$anote" && grep -q '"turns": 4' "$anote" || fail "agy summary"
+fi
+ok "Antigravity print, workspace rules, resume, failure reason, mark by alias and summary when configured"

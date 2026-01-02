@@ -57,6 +57,13 @@ pub fn state_dir() -> PathBuf {
     base.join("harness")
 }
 
+/// Antigravity's global definitions. App, IDE and CLI share this file.
+pub fn agy_hooks() -> PathBuf {
+    env::var_os("HARNESS_AGY_HOOKS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".gemini/config/hooks.json"))
+}
+
 /// `~/.claude/settings.json`, or `$HARNESS_CLAUDE_SETTINGS`.
 pub fn claude_settings() -> PathBuf {
     env::var_os("HARNESS_CLAUDE_SETTINGS")

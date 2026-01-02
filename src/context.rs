@@ -30,7 +30,13 @@ pub fn head(cwd: &Path) -> Option<String> {
 pub fn rules(agent: &str, cwd: &Path) -> Value {
     let home = paths::home();
     let mut files: Vec<PathBuf> = Vec::new();
-    if agent == "codex" {
+    if agent == "agy" {
+        let gemini = home.join(".gemini");
+        for dir in [&gemini, &gemini.join("config")] {
+            files.extend([dir.join("AGENTS.md"), dir.join("GEMINI.md")]);
+        }
+        rule_files(&gemini.join("config/rules"), &mut files);
+    } else if agent == "codex" {
         let codex = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".codex"));
@@ -45,9 +51,22 @@ pub fn rules(agent: &str, cwd: &Path) -> Value {
         .take_while(|d| *d != home && d.parent().is_some())
         .map(Path::to_path_buf)
         .collect();
+    if agent == "agy" {
+        if let Some(i) = dirs.iter().position(|d| d.join(".git").exists()) {
+            dirs.truncate(i + 1);
+        } else {
+            dirs.truncate(1);
+        }
+    }
     dirs.reverse();
     for d in dirs {
-        if agent == "codex" {
+        if agent == "agy" {
+            for dir in [&d, &d.join(".agents")] {
+                files.extend([dir.join("AGENTS.md"), dir.join("GEMINI.md")]);
+            }
+            rule_files(&d.join(".agents/rules"), &mut files);
+            rule_files(&d.join(".agent/rules"), &mut files);
+        } else if agent == "codex" {
             files.push(d.join("AGENTS.override.md"));
             files.push(d.join("AGENTS.md"));
         } else {
@@ -67,6 +86,18 @@ pub fn rules(agent: &str, cwd: &Path) -> Value {
         }
     }
     Value::Object(out)
+}
+
+// Antigravity scans only the immediate Markdown children of each rules directory.
+fn rule_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut rules: Vec<_> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "md") && p.is_file())
+        .collect();
+    rules.sort();
+    files.extend(rules);
 }
 
 fn collect_md(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -97,5 +128,29 @@ mod tests {
         let v = rules("codex", &sub);
         let key = paths::abbrev(&dir.path().join("repo/AGENTS.md"));
         assert_eq!(v[&key], format!("sha256:{:x}", Sha256::digest(b"rules")));
+    }
+    #[test]
+    fn agy_rules_stop_at_the_repository_and_skip_nested_rule_files() {
+        let _env = crate::testkit::env();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let sub = repo.join("src");
+        for d in [repo.join(".git"), repo.join(".agents/rules/nested"), sub.clone()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for f in [
+            "GEMINI.md",
+            "repo/AGENTS.md",
+            "repo/src/GEMINI.md",
+            "repo/.agents/rules/test.md",
+            "repo/.agents/rules/nested/bad.md",
+            "repo/CLAUDE.md",
+        ] {
+            std::fs::write(dir.path().join(f), "rules").unwrap();
+        }
+        let files = rules("agy", &sub);
+        let has = |p: &str| files.get(paths::abbrev(&dir.path().join(p))).is_some();
+        assert!(has("repo/AGENTS.md") && has("repo/src/GEMINI.md") && has("repo/.agents/rules/test.md"));
+        assert!(!has("GEMINI.md") && !has("repo/CLAUDE.md") && !has("repo/.agents/rules/nested/bad.md"));
     }
 }

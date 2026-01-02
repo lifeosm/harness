@@ -1,48 +1,47 @@
 # 🪢 harness
 
-A thin harness for Claude Code and Codex that lets them improve on real
-practice: every session gets your verdict and a note, and next, a cause and
-the lessons turned into better rules, skills and prompts.
+A thin harness for Antigravity CLI and Codex. Mark each session as success, failure or work in progress. Your Logbook keeps the verdict, a note and the command to resume the conversation.
 
-**Status: v0.2.3.** The CLI marks sessions with a human verdict, keeps
-each one as a note and shows the verdict in the resume list of Claude
-Code; causes, tuning and measuring come later. The plan and
-the reasoning behind it live on the site: <https://harness.octolab.org/>.
+**Source preview.** Antigravity support and the [Time to declaude](https://harness.octolab.org/declaude/) warning are in the source build. The latest release, [v0.2.3](https://harness.octolab.org/changelog/v0.2.3/), supports Codex and Claude Code. Causes, tuning and measurement are planned.
 
-harness is part of [LifeOS](https://github.com/lifeosm), next to
-[AgentOS](https://github.com/lifeosm/agentos): an operating system where
-agents are your partners and colleagues. AgentOS gives them a place to work
-with you; harness is how they get better at it.
+harness is part of [LifeOS](https://github.com/lifeosm). Its sibling [AgentOS](https://github.com/lifeosm/agentos) is in early design.
 
 ## The idea in one loop
 
-1. **Work** — start Claude Code or Codex through `harness with`; harness
+1. **Work** — start Antigravity CLI or Codex through `harness with`; harness
    listens through their own hooks.
 2. **Mark** — when the agent exits, you give the session `success`,
    `failure` or `wip`; an unmarked session stays `wip`.
 3. **Trace** (planned) — a cause turns a mark into a lesson: a missing or ignored rule,
    a weak prompt, a skill, a vague spec, the limit of the model.
-4. **Tune** (planned) — a weekly review proposes changes to `CLAUDE.md`, `AGENTS.md`,
+4. **Tune** (planned) — a weekly review proposes changes to `GEMINI.md`, `AGENTS.md`,
    skills or prompts; you approve each one.
 5. **Measure** (planned) — the success rate shows whether a change helped.
 
-Transcripts are only read and never rewritten; to a Claude Code transcript
-harness appends one record per verdict, the session tag (`[claude] tag =
-false` turns it off). Notes stay on your machine; only
-the dialogue of a session you marked goes to the OpenAI or Anthropic API for
-its summary.
+harness reads Antigravity and Codex transcripts without changing them. For summaries, it sends the dialogue, verdict and optional reason to your configured OpenAI or Anthropic API. See [Claude Code compatibility](#claude-code-compatibility) for optional Claude tags.
 
-## v0.2.3
+## Quick start
+
+For the Antigravity preview, sign in to `agy` and build from this checkout. For Codex you can also install the release with `brew install octolab/tap/harness` on macOS.
 
 ```sh
-brew install octolab/tap/harness   # macOS; or: cargo install --path .
-harness init          # config, the Logbook, hooks in Claude Code and Codex
-harness key set openai
-harness with claude   # or: harness with codex [args]
+cargo install --path .
+harness init
+harness key set openai  # for summaries
+harness with agy        # or harness with codex
 ```
 
-- `harness with claude|codex [args]` runs the agent with a token. Only
-  sessions with the token get a note; the hooks do nothing for the others.
+## Antigravity CLI
+
+`harness with agy` runs a local session with `--no-server` so its hooks see only that launch’s token. Local print mode works too. An explicit `--server` keeps the shared server and opts out of launch tracking. Remote, hub and unrecognized commands receive no token or extra permissions. Agent management commands such as `agy server start` run as given.
+
+The [global hook file](https://antigravity.google/docs/hooks/?tab=cli) at `~/.gemini/config/hooks.json` holds a named `harness` definition. Its `SessionStart` and `PreInvocation` handlers identify new and resumed conversations. A completed `Stop` writes `agy-<id>.md`. A subagent joins its root’s threads. An interrupted first turn leaves no empty note. Reinstalling preserves an explicit `"enabled": false`. Check the definition with `harness hooks status`.
+
+Only CLI logs matching the conversation ID under `~/.gemini/antigravity-cli/brain/` qualify. The summary reader takes explicit user requests and completed model replies. It skips hidden thinking, tool records and settings. If the log is missing, restore it at the recorded path before retrying `harness summarize agy-<id>`. The CLI hook supplies the model but no version, so `cli` can be null. Rule hashes cover candidate workspace and global [rule files](https://antigravity.google/docs/rules/?tab=cli), without deciding which triggers fired.
+
+## Using the launcher
+
+- `harness with agy|codex|claude [args]` runs the agent with a token by default.
   After the agent exits, harness asks for the result in a card in the same
   terminal: `success`, `failure` (with an optional why) or `wip`; Enter
   keeps the verdict the session has, `wip` when it is new, and Esc skips
@@ -71,8 +70,8 @@ harness with claude   # or: harness with codex [args]
   trusted or turned off (`/hooks`), or an invocation harness could not add
   `--no-daemon` to. A Codex launch that ends before the first turn has no
   session and says nothing.
-- `harness with --yolo claude|codex [args]` runs the agent without its
-  safety checks: Claude Code with `--dangerously-skip-permissions` (no
+- `harness with --yolo agy|codex|claude [args]` runs the agent without its
+  safety checks: local Antigravity CLI and Claude Code with `--dangerously-skip-permissions` (no
   permission prompts), Codex with
   `--dangerously-bypass-approvals-and-sandbox` (no approvals and no
   sandbox: commands run with your rights). Use it only where something else
@@ -81,13 +80,6 @@ harness with claude   # or: harness with codex [args]
   `--approve-for-me`), `--remote` is given, the command runs no session
   (`codex queue`), or harness cannot tell the command, it leaves the flag
   out and says so.
-- After the card, every Claude Code session of the launch that has a note
-  gets its verdict as its tag: `claude --resume` (checked on Claude Code
-  2.1.334) shows `#success`, `#failure` or `#wip` and finds the session by
-  it. A tag of your own stays unless you press `t` in
-  the card. `harness mark` sets the tag too, `harness tag --all [--dry-run]`
-  tags the sessions noted before, and `[claude] tag = false` turns it off.
-  Nothing is written while an interactive Claude still runs the session.
 - On the first finished turn the root session gets a note in
   `<Logbook>/1. Stream/<agent>-<session-id>.md`. Subagents and nested
   `claude -p` or `codex exec` runs go to its `threads`.
@@ -107,7 +99,7 @@ harness with claude   # or: harness with codex [args]
 - `harness mark <result> [session]` and `harness wip` work without the
   launcher; `harness hooks uninstall` removes the hooks.
 - `harness init` and `harness hooks install` put one handler into
-  `SessionStart`, `Stop` and `SubagentStart` of each agent. Run again, they
+  `SessionStart`, `Stop` and `SubagentStart` in Codex and Claude Code. Antigravity uses the three events above. Run again, they
   update it where it stands, so no hook moves: Codex keys the trust of a hook
   by its place and its definition, and keeps the trust you gave the hooks of
   other tools and an unchanged harness hook; a changed command is asked
@@ -120,8 +112,20 @@ harness with claude   # or: harness with codex [args]
   missing or out of date, and `/hooks` in Codex when its hooks changed.
 
 The settings live in `~/.config/harness/config.toml`; `track_all = true`
-turns harness on for sessions started without `harness with`. `HARNESS=off`
+also tracks interactive CLI sessions started without `harness with`. `HARNESS=off`
 in the environment turns every hook off.
+
+## Claude Code compatibility
+
+Use `harness with claude` and existing resume commands as before. The source build prints one [Time to declaude](https://harness.octolab.org/declaude/) warning to stderr before launch, including print mode. Help and version queries stay quiet. No confirmation is required.
+
+After the card, every Claude Code session of the launch that has a note
+gets its verdict as its tag: `claude --resume` (checked on Claude Code
+2.1.334) shows `#success`, `#failure` or `#wip` and finds the session by
+it. A tag of your own stays unless you press `t` in
+the card. `harness mark` sets the tag too, `harness tag --all [--dry-run]`
+tags the sessions noted before, and `[claude] tag = false` turns it off.
+Nothing is written while an interactive Claude still runs the session.
 
 ## The data block
 
@@ -175,10 +179,12 @@ headers, and the date it was checked, is in
 The title of a note is, in this order:
 
 1. the title you typed in the note, or its H1: never replaced;
-2. the session's own name: the latest `/rename` in Claude Code, or the
+2. the session's own name: the cached Antigravity title, the latest `/rename` in Claude Code, or the
    latest name of the thread in Codex, which Codex may also give a thread
    by itself;
 3. the summary's title, when the session has no name.
+
+harness looks up the matching conversation ID in Antigravity’s `~/.gemini/antigravity-cli/cache/conversation_metadata.json`. An empty or missing title leaves room for the summary title.
 
 harness reads Claude Code's name from the `custom-title` records of the
 transcript and Codex's from `$CODEX_HOME/session_index.jsonl`, both formats
@@ -194,7 +200,7 @@ the agent's output, never over it:
 ╭ ◢ harness ───────────────────────────────────────────────╮
 │                                                          │
 │  Sandbox and Solver move                                 │
-│   claude  52a9bd98   54 min   @Development://harness     │
+│   agy     52a9bd98   54 min   @Development://harness     │
 │                                                          │
 │  Your result                                             │
 │       success     › failure     wip                      │
@@ -250,7 +256,7 @@ attempt and the reason of a retry, and the result with its time and tokens.
   summary leaves `> [!warning] harness: the summary failed: …` with the
   command to retry, `harness summarize <id>`.
 - A job, retries included, has 5 minutes: `[summary] deadline_seconds`.
-- `[summary] wait = false` or `harness with --no-wait claude …` returns at
+- `[summary] wait = false` or `harness with --no-wait agy …` returns at
   once, as v0.1 did; so does a session without a terminal.
 - `[ui] motion = false` or `HARNESS_MOTION=0` prints each phase as a new
   line: no spinner, no ticking clock, no cursor movement.
@@ -377,7 +383,7 @@ The `session` field of a note is the way back, a command to paste into a
 terminal:
 
 ```sh
-harness with claude --resume 52a9bd98-b54a-4d25-a1d6-6677410a1cbd
+harness with agy --conversation 52a9bd98-b54a-4d25-a1d6-6677410a1cbd
 harness with codex resume 01a21d7e-562f-7cb3-b217-5783ed110166
 ```
 
@@ -387,7 +393,9 @@ mode flags: add `--yolo` before the agent (`harness with --yolo codex
 resume …`) or any flag of the agent after it yourself. `harness mark` and `harness summarize` also take
 the pasted command instead of an id.
 
-Both agents find the session by its id from any directory, but they
+Antigravity also accepts `--resume` and `-r`. Run the command from the project directory. Existing Claude Code notes keep `harness with claude --resume <id>`.
+
+Claude Code and Codex find the session by its id from any directory, but they
 differ in where they then work (checked on 2026-11-29 with Claude Code
 2.1.332 and codex-cli 0.172.0): Claude Code works in the directory you are
 in; `codex resume` asks which directory to use when the two differ, unless
@@ -395,12 +403,16 @@ in; `codex resume` asks which directory to use when the two differ, unless
 own. So run it from the project, or with the `cd` that harness prints after
 the verdict when the session ran elsewhere.
 
+## Tested CLIs
+
+Checked on macOS with Antigravity CLI 1.6.5, Codex CLI 0.180.0 and Claude Code 2.1.358. The real-agent test uses temporary settings and a temporary Logbook. Sign in first. Model calls use your accounts and the agents can retain their own history.
+
 ## Repository
 
 | Path | What |
 | --- | --- |
 | [`src/`](src/) | The CLI, in Rust |
-| [`tests/e2e.sh`](tests/e2e.sh) | End-to-end test with the real `claude` and `codex` on temporary configs |
+| [`tests/e2e.sh`](tests/e2e.sh) | End-to-end test with the real `agy`, `codex` and `claude` on temporary configs |
 | [`docs/`](docs/) | The site of harness.octolab.org: Next.js, exported as static files |
 | [`.github/workflows/cd.docs.yml`](.github/workflows/cd.docs.yml) | Builds the site and deploys it to GitHub Pages |
 | [`.github/scripts/site.mjs`](.github/scripts/site.mjs) | Checks of the Pages domain and settings, smoke test, local server |
