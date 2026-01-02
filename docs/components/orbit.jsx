@@ -33,7 +33,7 @@ function frame(t) {
 
 const bodyTransform = (b) => `translate(${b.x} ${b.y}) scale(${b.scale})`
 
-// Claude Code and Codex circle the harness knot on one tilted orbit. Sessions
+// Antigravity and Codex circle the harness knot on one tilted orbit. Sessions
 // flow down their tethers into the core as magenta packets, lessons flow back
 // out as lime ones. A planet passes behind the core on the far side: each is
 // drawn in both layers, and only the copy on its current side is shown.
@@ -99,17 +99,17 @@ export default function Orbit() {
   }
 
   return (
-    <svg ref={svg} className="orbit" viewBox="0 0 600 600" role="img" aria-label="Claude Code and Codex orbit the harness core, exchanging sessions and lessons">
+    <svg ref={svg} className="orbit" viewBox="0 0 600 600" role="img" aria-label="Antigravity and Codex orbit the harness core, exchanging sessions and lessons">
       <defs>
         <radialGradient id="core-glow">
           <stop offset="0" stopColor="#ff2bd6" stopOpacity="0.9" />
           <stop offset="0.45" stopColor="#7b5cff" stopOpacity="0.35" />
           <stop offset="1" stopColor="#04020c" stopOpacity="0" />
         </radialGradient>
-        <radialGradient id="claude-fill" cx="0.35" cy="0.35">
-          <stop offset="0" stopColor="#ffe2b8" />
-          <stop offset="0.5" stopColor="#ff9a3c" />
-          <stop offset="1" stopColor="#7a2a00" />
+        <radialGradient id="agy-fill" cx="0.35" cy="0.35">
+          <stop offset="0" stopColor="#f5eaff" />
+          <stop offset="0.5" stopColor="#be98ff" />
+          <stop offset="1" stopColor="#351175" />
         </radialGradient>
         <radialGradient id="codex-fill" cx="0.35" cy="0.35">
           <stop offset="0" stopColor="#e6fdff" />
@@ -120,10 +120,10 @@ export default function Orbit() {
           <feGaussianBlur stdDeviation="4" result="b" />
           <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
         </filter>
-        <g id="orbit-body-0" className="body body-claude">
-          <circle r="30" fill="url(#claude-fill)" />
+        <g id="orbit-body-0" className="body body-agy">
+          <circle r="30" fill="url(#agy-fill)" />
           <ellipse rx="46" ry="11" className="body-ring" />
-          <text y="58" textAnchor="middle" className="body-label">CLAUDE CODE</text>
+          <text y="58" textAnchor="middle" className="body-label">ANTIGRAVITY</text>
         </g>
         <g id="orbit-body-1" className="body body-codex">
           <circle r="27" fill="url(#codex-fill)" />
@@ -143,7 +143,7 @@ export default function Orbit() {
 
       <g filter="url(#bloom)">
         {first.bodies.map((b, i) => (
-          <line key={i} data-tether={i} x1={CX} y1={CY} x2={b.x} y2={b.y} className={`tether tether-${i ? 'codex' : 'claude'}`} style={{ opacity: r2(0.35 + (b.depth + 1) * 0.3) }} />
+          <line key={i} data-tether={i} x1={CX} y1={CY} x2={b.x} y2={b.y} className={`tether tether-${i ? 'codex' : 'agy'}`} style={{ opacity: r2(0.35 + (b.depth + 1) * 0.3) }} />
         ))}
         {PACKETS.map((p, j) => (
           <circle key={j} data-packet r={p.dir === 'out' ? 3.6 : 2.8} cx={first.packets[j].x} cy={first.packets[j].y} style={{ opacity: first.packets[j].opacity }} className={`packet packet-${p.dir}`} />

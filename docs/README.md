@@ -30,6 +30,7 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `app/page.jsx` | The order of the sections and their markup |
 | `app/globals.css` | Palette, layout and the CSS animations |
 | `app/layout.jsx` | Fonts, title, description and social metadata |
+| `app/declaude/page.jsx` | Why the project recommends Antigravity CLI and Codex, and how Claude Code compatibility works |
 | `app/not-found.jsx` | The 404 page |
 | `app/changelog/page.jsx` | `/changelog/`: every release, newest first, with its slogan and description |
 | `app/changelog/[tag]/page.jsx` | `/changelog/vX.Y.Z/`: one release note; a tag without a note is the 404 |
@@ -37,16 +38,15 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `notes.mjs` | Reads the notes at build time; the newest one is the version the site names and links to |
 | `components/note.jsx` | Renders a note, and the bar and footer of the changelog pages |
 | `components/starfield.jsx` | The canvas sky: warp on scroll, parallax on pointer, comets |
-| `components/orbit.jsx` | Claude Code and Codex orbiting the harness core |
+| `components/orbit.jsx` | Antigravity and Codex orbiting the harness core |
 | `components/loop.jsx` | The five stages of the loop |
-| `components/terminal.jsx` | The typed command line of the released version on made-up sessions |
+| `components/terminal.jsx` | The typed command line of the source build on made-up sessions |
 | `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
 | `public/thumb.png` | The social preview and the picture of the release announcement, rendered from `scripts/thumb.html` |
 
 Keep the page honest: v0.2.3 marks sessions, keeps notes and tags Claude
 sessions with the verdict, nothing more.
-Describe the rest as planned, keep the CLI sample on made-up sessions, and
-check facts about Claude Code and Codex against their documentation before
+Keep the Antigravity demo and the warning labelled as source previews until release. Check facts about Antigravity CLI, Codex and Claude Code against their documentation before
 stating them.
 
 Every animation stops under `prefers-reduced-motion: reduce`: the canvas

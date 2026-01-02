@@ -77,18 +77,18 @@ export default function Home() {
               <span className="hero-accent">from your real work.</span>
             </h1>
             <p className="hero-lead">
-              <b>harness</b> is a thin layer around <b className="c-claude">Claude Code</b> and <b className="c-codex">Codex</b>.
-              It gives every session your verdict and keeps it as a note. Next, a cause for each verdict, and the lessons
-              turned into better rules, skills and prompts. Practice in, improvement out.
+              <b>harness</b> is a thin layer around <b className="c-agy">Antigravity</b> and <b className="c-codex">Codex</b>.
+              Mark a session when you leave the terminal. Your Logbook keeps the verdict, the reason and the command to pick up where you left off.
             </p>
             <div className="hero-cta">
               <a className="btn btn-primary" href="#loop"><span>See the loop</span></a>
               <a className="btn btn-ghost" href={repoUrl}><Github /><span>Follow on GitHub</span></a>
             </div>
             <p className="hero-install"><code>brew install octolab/tap/harness</code></p>
+            <p className="fine">Use Codex with {version}. <a href="#engines">Try Antigravity in the source build</a>.</p>
             <dl className="hero-stats">
-              <div><dt>agents</dt><dd>2</dd></div>
-              <div><dt>hook events</dt><dd>3</dd></div>
+              <div><dt>verdicts</dt><dd>3</dd></div>
+              <div><dt>hooks per CLI</dt><dd>3</dd></div>
               <div><dt>logs rewritten</dt><dd>0</dd></div>
             </dl>
           </div>
@@ -104,7 +104,7 @@ export default function Home() {
           </div>
         </div>
 
-        <Section id="signal" eyebrow="SIGNAL LOST" title="Your agents can't tell what worked." lead="Claude Code and Codex already keep rules and memories between sessions. What they lack is a verdict: which sessions worked, which failed, and why. Without it, rules change by feel.">
+        <Section id="signal" eyebrow="SIGNAL LOST" title="Your agents can't tell what worked." lead="A transcript records the conversation. Only you know whether the fix worked, the tests ran or the task still needs attention.">
           <div className="cards">
             {problems.map((p, i) => (
               <article key={p.code} className="card card-problem" data-reveal style={{ '--d': `${i * 90}ms` }}>
@@ -137,13 +137,13 @@ export default function Home() {
             </article>
             </div>
             <div data-reveal style={{ '--d': '120ms' }}>
-              <Terminal version={version} />
-              <p className="fine">The command line of {version} on made-up sessions.</p>
+              <Terminal version="source preview" />
+              <p className="fine">Antigravity CLI preview · sample sessions.</p>
             </div>
           </div>
         </Section>
 
-        <Section id="thin" eyebrow="THIN BY DESIGN" title="A layer, not a replacement." lead="harness wraps the agents you already use. It reads, marks and proposes; the agents and their files stay theirs.">
+        <Section id="thin" eyebrow="THIN BY DESIGN" title="Keep your workflow." lead="Start the agent from your terminal. Work as usual and give your verdict when you finish.">
           <div className="principles">
             {principles.map((p, i) => (
               <article key={p.title} className="principle" data-reveal style={{ '--d': `${(i % 3) * 80}ms` }}>
@@ -155,7 +155,7 @@ export default function Home() {
           </div>
         </Section>
 
-        <Section id="engines" eyebrow="TWO ENGINES" title="One harness for both." lead="The two agents keep their sessions in different places but share the hook events that matter. harness reads each in its own way and speaks to both the same.">
+        <Section id="engines" eyebrow="QUICK START" title="One harness for both." lead={<>Install {version} for Codex or run <code>cargo install --path .</code> from a source checkout for the Antigravity preview. Sign in to your agent and run <code>harness init</code> once.</>}>
           <div className="engines">
             {engines.map((e) => (
               <article key={e.key} className={`engine engine-${e.key}`} data-reveal>
@@ -170,6 +170,7 @@ export default function Home() {
             ))}
             <div className="engine-knot" aria-hidden="true"><span /></div>
           </div>
+          <p className="fine">Changing agents? <a href={`${basePath}/declaude/`}>Time to declaude</a> explains our recommendation and compatibility support.</p>
         </Section>
 
         <Section id="flight" eyebrow="FLIGHT PLAN" title="Seven burns to self-improvement." lead="Each phase is useful on its own, so data starts to pile up long before there is anything to look at.">
@@ -222,7 +223,7 @@ export default function Home() {
       </main>
 
       <footer className="footer">
-        <span><b>harness</b> · a thin harness for Claude Code and Codex</span>
+        <span><b>harness</b> · a thin harness for Antigravity and Codex</span>
         <span>MIT © 2026 <a href="https://github.com/lifeosm">LifeOS for Humans</a></span>
       </footer>
     </>

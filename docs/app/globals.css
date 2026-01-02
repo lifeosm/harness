@@ -1,6 +1,6 @@
 /* harness.octolab.org — deep space, neon and motion.
    Palette: void and violet for space, cyan and magenta for the harness,
-   amber for Claude Code, cyan for Codex, acid lime for what got better. */
+   lilac for Antigravity, cyan for Codex, acid lime for what got better. */
 
 :root {
   --void: #04020c;
@@ -13,7 +13,8 @@
   --magenta: #ff2bd6;
   --violet: #7b5cff;
   --acid: #d4ff3a;
-  --claude: #ffa94d;
+  --agy: #be98ff;
+  --amber: #ffa94d;
   --codex: #38e8ff;
   --danger: #ff4d6d;
   --radius: 18px;
@@ -173,7 +174,7 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
 
 .hero-lead { max-width: 560px; margin: 28px 0 34px; font-size: 19px; color: #cfcdf0; }
 .hero-lead b { color: var(--ink); font-weight: 700; }
-.c-claude { color: var(--claude) !important; }
+.c-agy { color: var(--agy) !important; }
 .c-codex { color: var(--codex) !important; }
 
 .hero-cta { display: flex; flex-wrap: wrap; gap: 14px; }
@@ -230,7 +231,7 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
 .ring-dash { stroke: rgba(255, 43, 214, 0.45); stroke-width: 1.2; stroke-dasharray: 18 10; animation: dash 12s linear infinite; }
 @keyframes dash { to { stroke-dashoffset: -280; } }
 .tether { stroke-width: 1.6; stroke-dasharray: 3 6; animation: dash 4s linear infinite; }
-.tether-claude { stroke: var(--claude); }
+.tether-agy { stroke: var(--agy); }
 .tether-codex { stroke: var(--codex); }
 .packet-in { fill: var(--magenta); }
 .packet-out { fill: var(--acid); }
@@ -244,7 +245,7 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
 .core-pulse-late { animation-delay: 1.5s; stroke: var(--cyan); }
 @keyframes pulse { from { transform: scale(0.8); opacity: 0.9; } to { transform: scale(2.4); opacity: 0; } }
 .body-ring { fill: none; stroke: rgba(255, 255, 255, 0.45); stroke-width: 1.2; }
-.body-claude .body-ring { stroke: rgba(255, 169, 77, 0.7); }
+.body-agy .body-ring { stroke: rgba(190, 152, 255, 0.7); }
 .body-codex .body-ring { stroke: rgba(56, 232, 255, 0.7); stroke-dasharray: 4 5; }
 .body-label { font: 700 13px var(--font-mono); letter-spacing: 0.14em; fill: var(--ink); paint-order: stroke; stroke: var(--void); stroke-width: 4px; }
 
@@ -356,7 +357,7 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
 .holo-row { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px dashed rgba(140, 120, 255, 0.25); font: 400 15px/1.4 var(--font-mono); }
 .holo-row dt { color: var(--mute); }
 .holo-row dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
-.holo-result dd { color: var(--claude); }
+.holo-result dd { color: var(--amber); }
 .holo-why dd { color: var(--magenta); }
 .holo-title dd { color: var(--acid); }
 .holo-scale { display: grid; grid-template-columns: 70px repeat(3, minmax(0, 1fr)); gap: 8px; align-items: center; margin-top: 20px; font: 500 12px/1 var(--font-mono); }
@@ -368,7 +369,7 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
 .term { overflow: hidden; border-color: rgba(255, 43, 214, 0.35); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5), 0 0 40px rgba(255, 43, 214, 0.12); }
 .term-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: rgba(4, 2, 12, 0.6); font: 500 12px/1 var(--font-mono); color: var(--mute); }
 .term-bar i { width: 11px; height: 11px; border-radius: 50%; background: var(--danger); }
-.term-bar i:nth-child(2) { background: var(--claude); }
+.term-bar i:nth-child(2) { background: var(--amber); }
 .term-bar i:nth-child(3) { background: var(--acid); }
 .term-bar span { margin-left: 8px; }
 .term-bar b { margin-left: auto; padding: 4px 8px; border-radius: 4px; color: var(--void); background: var(--magenta); letter-spacing: 0.12em; }
@@ -382,10 +383,11 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
 .term-ps { color: var(--magenta); }
 .term-out { white-space: pre; }
 .term-out.ok { color: var(--acid); }
-.term-out.warn { color: var(--claude); }
+.term-out.warn { color: var(--amber); }
 .term-caret { display: inline-block; width: 9px; height: 1.1em; margin-left: 2px; vertical-align: -0.2em; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); animation: blink 1s steps(2, end) infinite; }
 .hero-install { margin: 18px 0 0; font: 500 14px/1.4 var(--font-mono); color: var(--mute); }
 .hero-install code { padding: 6px 10px; border: 1px solid rgba(140, 120, 255, 0.3); border-radius: 6px; color: var(--acid); user-select: all; }
+.fine a { color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; }
 .fine { margin: 14px 4px 0; font: 400 13px/1.5 var(--font-mono); color: var(--mute); }
 
 /* ---------- principles ---------- */
@@ -410,16 +412,16 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
 .engines { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 90px; }
 .engine { padding: 34px 30px 30px; overflow: hidden; }
 .engine-planet { position: absolute; right: -60px; top: -60px; width: 190px; height: 190px; border-radius: 50%; opacity: 0.85; animation: spin 30s linear infinite; }
-.engine-claude .engine-planet { background: radial-gradient(circle at 35% 35%, #ffe2b8, var(--claude) 45%, #5a1f00 75%); box-shadow: 0 0 70px rgba(255, 169, 77, 0.4); }
+.engine-agy .engine-planet { background: radial-gradient(circle at 35% 35%, #f5eaff, var(--agy) 45%, #351175 75%); box-shadow: 0 0 70px rgba(190, 152, 255, 0.4); }
 .engine-codex .engine-planet { background: radial-gradient(circle at 35% 35%, #e6fdff, var(--codex) 45%, #002a38 75%); box-shadow: 0 0 70px rgba(56, 232, 255, 0.4); }
-.engine-claude h3 { color: var(--claude); }
+.engine-agy h3 { color: var(--agy); }
 .engine-codex h3 { color: var(--codex); }
 .engine dl { position: relative; margin: 26px 0 0; }
 .engine dl div { padding: 12px 0; border-top: 1px solid rgba(140, 120, 255, 0.18); }
 .engine dt { font: 500 12px/1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--mute); margin-bottom: 6px; }
 .engine dd { margin: 0; }
 .engine code { font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
-.engine-knot { position: absolute; left: 50%; top: 50%; width: 90px; height: 2px; transform: translate(-50%, -50%); background: linear-gradient(90deg, var(--claude), var(--magenta), var(--codex)); box-shadow: 0 0 14px var(--magenta); }
+.engine-knot { position: absolute; left: 50%; top: 50%; width: 90px; height: 2px; transform: translate(-50%, -50%); background: linear-gradient(90deg, var(--agy), var(--magenta), var(--codex)); box-shadow: 0 0 14px var(--magenta); }
 .engine-knot span { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; transform: translate(-50%, -50%); border-radius: 50%; border: 3px solid var(--magenta); box-shadow: 0 0 20px var(--magenta), inset 0 0 12px var(--cyan); animation: pulse-knot 2.4s ease-in-out infinite; background: var(--void); }
 @keyframes pulse-knot { 50% { transform: translate(-50%, -50%) scale(1.25); border-color: var(--acid); } }
 
@@ -506,7 +508,7 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
   .cards, .principles, .chain-cards { grid-template-columns: 1fr; }
   .loop, .record-grid { grid-template-columns: 1fr; }
   .engines { grid-template-columns: 1fr; gap: 60px; }
-  .engine-knot { width: 2px; height: 60px; background: linear-gradient(180deg, var(--claude), var(--magenta), var(--codex)); }
+  .engine-knot { width: 2px; height: 60px; background: linear-gradient(180deg, var(--agy), var(--magenta), var(--codex)); }
 }
 
 @media (max-width: 700px) {

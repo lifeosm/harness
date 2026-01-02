@@ -46,7 +46,7 @@ export function Bar() {
 export function Footer() {
   return (
     <footer className="footer">
-      <span><b>harness</b> · a thin harness for Claude Code and Codex</span>
+      <span><b>harness</b> · a thin harness for Antigravity and Codex</span>
       <span>MIT © 2026 <a href="https://github.com/lifeosm">LifeOS for Humans</a></span>
     </footer>
   )

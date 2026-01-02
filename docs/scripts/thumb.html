@@ -21,7 +21,7 @@
   .slogan { margin: 22px 0 0; font: 700 46px/1.05 'Chakra Petch'; text-transform: uppercase;
     background: linear-gradient(90deg, #00f0ff, #ff2bd6 50%, #d4ff3a); -webkit-background-clip: text; color: transparent; }
   .line { margin: 28px 0 0; font: 500 21px/1.45 'Space Grotesk'; color: #cfcdf0; }
-  .line b { color: #ffa94d; } .line i { font-style: normal; color: #38e8ff; font-weight: 700; }
+  .line b { color: #be98ff; } .line i { font-style: normal; color: #38e8ff; font-weight: 700; }
   .foot { position: absolute; left: 72px; bottom: 54px; font: 500 17px/1 'JetBrains Mono'; color: #9a96c8; letter-spacing: .1em; }
   .foot span { color: #ff2bd6; }
   svg { position: absolute; right: 20px; top: 95px; width: 460px; height: 460px; }
@@ -35,13 +35,13 @@
     <span class="chip">LIFEOS · HARNESS</span>
     <h1 class="word">harness</h1>
     <p class="slogan">Agents that learn<br>from your real work.</p>
-    <p class="line">A thin harness for <b>Claude Code</b> and <i>Codex</i>: every session gets your verdict and a note; causes and better rules come next.</p>
+    <p class="line">Keep a verdict and a note for each session with <i>Codex</i>. Try <b>Antigravity CLI</b> in the source build.</p>
   </div>
-  <p class="foot">harness.octolab.org <span>◆</span> v0.2.3</p>
+  <p class="foot">harness.octolab.org <span>◆</span> v0.2.3 + preview</p>
   <svg viewBox="0 0 600 600">
     <defs>
       <radialGradient id="g"><stop offset="0" stop-color="#ff2bd6" stop-opacity=".9"/><stop offset=".45" stop-color="#7b5cff" stop-opacity=".35"/><stop offset="1" stop-color="#04020c" stop-opacity="0"/></radialGradient>
-      <radialGradient id="cl" cx=".35" cy=".35"><stop offset="0" stop-color="#ffe2b8"/><stop offset=".5" stop-color="#ff9a3c"/><stop offset="1" stop-color="#7a2a00"/></radialGradient>
+      <radialGradient id="ag" cx=".35" cy=".35"><stop offset="0" stop-color="#f5eaff"/><stop offset=".5" stop-color="#be98ff"/><stop offset="1" stop-color="#351175"/></radialGradient>
       <radialGradient id="cx" cx=".35" cy=".35"><stop offset="0" stop-color="#e6fdff"/><stop offset=".5" stop-color="#2fe3ff"/><stop offset="1" stop-color="#00384a"/></radialGradient>
       <filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4" result="x"/><feMerge><feMergeNode in="x"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
     </defs>
@@ -51,7 +51,7 @@
     <ellipse cx="300" cy="300" rx="180" ry="66" fill="none" stroke="rgba(255,43,214,.5)" stroke-width="1.5" stroke-dasharray="18 10"/>
     <g filter="url(#b)">
       <line x1="300" y1="300" x2="120" y2="236" stroke="#38e8ff" stroke-width="2" stroke-dasharray="3 6"/>
-      <line x1="300" y1="300" x2="480" y2="364" stroke="#ffa94d" stroke-width="2" stroke-dasharray="3 6"/>
+      <line x1="300" y1="300" x2="480" y2="364" stroke="#be98ff" stroke-width="2" stroke-dasharray="3 6"/>
       <circle cx="210" cy="268" r="4" fill="#ff2bd6"/><circle cx="390" cy="332" r="4" fill="#ff2bd6"/><circle cx="430" cy="346" r="4.5" fill="#d4ff3a"/>
       <circle cx="300" cy="300" r="54" fill="#0d0628" stroke="#ff2bd6" stroke-width="3"/>
       <g transform="translate(300 300) scale(1.2)">
@@ -62,7 +62,7 @@
       <circle cx="300" cy="300" r="80" fill="none" stroke="#00f0ff" stroke-width="1.5" opacity=".5"/>
     </g>
     <g transform="translate(120 236) scale(.85)"><circle r="27" fill="url(#cx)"/><circle r="38" fill="none" stroke="rgba(56,232,255,.7)" stroke-dasharray="4 5"/></g>
-    <g transform="translate(480 364) scale(1.1)"><circle r="30" fill="url(#cl)"/><ellipse rx="46" ry="11" fill="none" stroke="rgba(255,169,77,.75)"/></g>
+    <g transform="translate(480 364) scale(1.1)"><circle r="30" fill="url(#ag)"/><ellipse rx="46" ry="11" fill="none" stroke="rgba(190,152,255,.75)"/></g>
   </svg>
   <script>
     // a fixed sky: the same stars on every render, so the image only changes with its markup
