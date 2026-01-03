@@ -6,7 +6,7 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 
 ## Ground rules
 
-- v0.3.1 tracks Antigravity CLI, Codex and Claude Code. Keep causes, the
+- v0.4.0 tracks Antigravity CLI, Codex and Claude Code. Keep causes, the
   weekly review and the success rate labelled as plans.
 - Antigravity CLI shares its hook file with App and IDE. Accept only CLI
   logs bound to their conversation ID and never write to them.
@@ -25,8 +25,8 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
   with an OpenAI key in the keychain or `HARNESS_OPENAI_API_KEY` it also checks summaries.
 - A hook must stay silent and fast and always exit 0: it runs in every
   session of the user, tracked or not.
-- The verdict card and the summary watch are pure state and view
-  (`card::Card::update`/`view`, `watch::render`), tested with snapshots
+- The session browser, verdict card and summary watch use pure state and view
+  (`resume::picker` and `resume::view`, `card::Card::update`/`view`, `watch::render`), tested with snapshots
   without a terminal. `tests/e2e.sh` asks by line under `TERM=dumb`; the
   card itself is checked by hand in a real terminal, as the release issue
   lists.

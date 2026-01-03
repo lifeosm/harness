@@ -43,23 +43,14 @@ is proven or moved into an issue.
   intact, and resumes it writable once the server lets it go. What fails becomes an issue, and a fix of shipped
   behaviour goes into the next patch.
 
-- [ ] **On v0.2.3, in a real terminal: the session tag**
-  ([HRNS-28](issues/HRNS-28.md)), on the released build with the real Claude
-  Code. Count the `tag` lines of the transcript while the card waits: a
-  running Claude writes the tag it took again at its exit.
-  - A new session marked `success` shows `#success` in `claude --resume`,
-    and searching for `success` finds it.
-  - A resume marked `wip` adds one tag line; the same verdict again adds
-    none.
-  - A tag of your own (`#mine`, appended while Claude is closed) gets the
-    card's `t` line: without `t` it stays and `harness.log` says so, with
-    `t` the verdict replaces it.
-  - With `[claude] tag = false` the card writes no tag and `harness tag`
-    refuses; back on, `harness tag <id>` writes the verdict of the note.
-  - The `t` line in a window of 40–50 columns, on a light and a dark theme:
-    the key stays visible, only the tail of the line is cut.
-
-  What fails becomes an issue, and a fix ships in the next patch.
+- [ ] **On the released v0.4.0 build in a real terminal**, verify the browser
+  from [HRNS-34](issues/HRNS-34.md) on light and dark themes. This replaces
+  the Claude tag check from [HRNS-28](issues/HRNS-28.md) because harness
+  no longer writes tags. Find one session of each CLI from a subdirectory,
+  check the note verdict, switch to agent work and back, archive and restore,
+  then resume the right ID and cwd. Confirm the existing tag survives a mark
+  and an active conversation stays protected. Open a follow-up issue
+  if any of these checks fails.
 
 ## Decisions waiting
 

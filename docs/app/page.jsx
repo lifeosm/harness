@@ -170,6 +170,7 @@ export default function Home() {
             ))}
             <div className="engine-knot" aria-hidden="true"><span /></div>
           </div>
+          <p className="fine">Forgot which agent you used? Run <code>harness resume</code> to search all three. <a href={`${basePath}/resume/`}>Explore the session browser</a>.</p>
           <p className="fine">Changing agents? <a href={`${basePath}/declaude/`}>Time to declaude</a> explains our recommendation and compatibility support.</p>
         </Section>
 

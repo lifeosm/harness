@@ -30,6 +30,7 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `app/page.jsx` | The order of the sections and their markup |
 | `app/globals.css` | Palette, layout and the CSS animations |
 | `app/layout.jsx` | Fonts, title, description and social metadata |
+| `app/resume/` | Session browser guide. Regenerate the fictional terminal examples with `UPDATE_RESUME_SCREENS=1 cargo test guide_screens_match_the_browser` from the repository root. Keep the README example in sync with `sessions.wide`. |
 | `app/declaude/page.jsx` | Why the project recommends Antigravity CLI and Codex, and how Claude Code compatibility works |
 | `app/not-found.jsx` | The 404 page |
 | `app/changelog/page.jsx` | `/changelog/`: every release, newest first, with its slogan and description |
@@ -44,7 +45,7 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
 | `public/thumb.png` | The social preview and the picture of the release announcement, rendered from `scripts/thumb.html` |
 
-v0.3.1 tracks Antigravity CLI and Codex and retains Claude Code compatibility.
+v0.4.0 tracks Antigravity CLI and Codex and retains Claude Code compatibility.
 Keep samples of future features labelled as plans. Check facts about each
 agent against its documentation before stating them.
 

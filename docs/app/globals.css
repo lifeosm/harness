@@ -534,6 +534,12 @@ a.status-chip:hover { text-decoration: none; border-color: var(--acid); box-shad
   .final-inner { padding: 48px 22px; }
 }
 
+@media (max-width: 380px) {
+  .nav { gap: 10px; padding-inline: 10px; }
+  .nav-gh { padding-inline: 8px; }
+  .nav-links a { font-size: 12px; }
+}
+
 /* ---------- reduced motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {

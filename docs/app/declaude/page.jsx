@@ -37,7 +37,7 @@ export default function Declaude() {
             <p><b>The test affected a subset of personal Claude Desktop accounts. It excluded Claude Code in the terminal.</b> Anthropic says it did not read chats, documents or typed text. We think users should know before software sends such a report.</p>
             <h2>Using harness</h2>
             <p>Run <code>harness with agy</code> or <code>harness with codex</code>. Check each agent’s data policies for your work. This recommendation makes no claim that one provider offers stronger privacy.</p>
-            <p>For Claude Code compatibility, use <code>harness with claude</code> as before. harness prints one warning to stderr and continues without a prompt. Your existing notes and resume commands still work. Set <code>tag = false</code> under <code>[claude]</code> to turn off verdict tags.</p>
+            <p>For Claude Code compatibility, use <code>harness with claude</code> as before. harness prints one warning to stderr and continues without a prompt. Your existing notes and resume commands still work. Run <code>harness resume</code> to see verdicts from your Logbook. harness leaves Claude tags untouched.</p>
           </div>
         </article>
       </main>

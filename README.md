@@ -2,7 +2,7 @@
 
 A thin harness for Antigravity CLI and Codex. Mark each session as success, failure or work in progress. Your Logbook keeps the verdict, a note and the command to resume the conversation.
 
-**[v0.3.1 — Clearer agy launches.](https://harness.octolab.org/changelog/v0.3.1/)** If you are upgrading from v0.2.x, run `harness hooks install` once to add Antigravity CLI. [Claude Code compatibility](#claude-code-compatibility) includes existing notes and resume commands.
+**[v0.4.0 — One place to resume.](https://harness.octolab.org/changelog/v0.4.0/)** If you are upgrading from v0.2.x, run `harness hooks install` once to add Antigravity CLI. [Claude Code compatibility](#claude-code-compatibility) includes existing notes and resume commands.
 
 harness is part of [LifeOS](https://github.com/lifeosm). Its sibling [AgentOS](https://github.com/lifeosm/agentos) is in early design.
 
@@ -18,7 +18,7 @@ harness is part of [LifeOS](https://github.com/lifeosm). Its sibling [AgentOS](h
    skills or prompts; you approve each one.
 5. **Measure** (planned) — the success rate shows whether a change helped.
 
-harness reads Antigravity and Codex transcripts without changing them. For summaries, it sends the dialogue, verdict and optional reason to your configured OpenAI or Anthropic API. See [Claude Code compatibility](#claude-code-compatibility) for optional Claude tags.
+harness reads transcripts without changing them. For summaries, it sends the dialogue, verdict and optional reason to your configured OpenAI or Anthropic API.
 
 ## Quick start
 
@@ -29,6 +29,7 @@ brew install octolab/tap/harness
 harness init
 harness key set openai  # for summaries
 harness with agy        # or harness with codex
+harness resume          # return to a session in this project
 ```
 
 ## Antigravity CLI
@@ -121,13 +122,7 @@ in the environment turns every hook off.
 
 Use `harness with claude` and existing resume commands as before. harness prints one [Time to declaude](https://harness.octolab.org/declaude/) warning to stderr before launch, including print mode. Help and version queries stay quiet. No confirmation is required.
 
-After the card, every Claude Code session of the launch that has a note
-gets its verdict as its tag: `claude --resume` (checked on Claude Code
-2.1.334) shows `#success`, `#failure` or `#wip` and finds the session by
-it. A tag of your own stays unless you press `t` in
-the card. `harness mark` sets the tag too, `harness tag --all [--dry-run]`
-tags the sessions noted before, and `[claude] tag = false` turns it off.
-Nothing is written while an interactive Claude still runs the session.
+See your verdicts in `harness resume`. As of v0.4.0, harness leaves existing Claude tags alone. The `harness tag` command and the card’s `t` shortcut are gone. Old configs with `[claude] tag` still load and the setting is ignored.
 
 ## The data block
 
@@ -150,7 +145,7 @@ is made changes.
 | `cwd`, `head`, `rules` | Where the session ran, the commit, and the rule files the agent could load, as `sha256:` hashes |
 | `threads` | Subagents and nested sessions |
 | `title` | Where the title harness set came from, `session` or `summary`, and its `value`; a title that differs from it is yours |
-| `transcript` | The transcript, read and never rewritten; harness only appends the session tag to a Claude Code transcript |
+| `transcript` | The transcript, read only |
 | `started_at`, `marked_at`, `marked_by`, `why` | When the session started and was marked, by whom, and the reason of a failure |
 | `summary` | How the summary was made, below; `null` before the first one |
 | `requests` | How many summaries were asked for; a worker writes only the answer to the latest |
@@ -381,12 +376,76 @@ Notes keep the `project` they were written with.
 
 ## Back to a session
 
-The `session` field of a note is the way back, a command to paste into a
-terminal:
+Run `harness resume` in a project when you remember the work but forget which agent you used. The browser opens on your personal, unarchived sessions in this project, newest first. [Explore the terminal screens](https://harness.octolab.org/resume/) or try the examples below.
+
+| Start with | Browse | Request a permission bypass |
+| --- | --- | --- |
+| All three agents | `harness resume` | `harness resume --yolo` |
+| Antigravity CLI | `harness resume with agy` | `harness resume with --yolo agy` |
+| Codex | `harness resume with codex` | `harness resume with --yolo codex` |
+| Claude Code | `harness resume with claude` | `harness resume with --yolo claude` |
+
+Here is a sample project with fictional conversations. A dash means no matching Logbook note. A question mark in the verdict column means harness could not read the verdict.
+
+```text
+[harness]  Resume    /repo
+[Personal] [All agents] [Any verdict] [Any time] [Active]
+ / Search sessions
+┌ Sessions   1 / 4 ────────────────────────────────────────────────────────────┐
+│   AGENT   VERDICT  AGE   ORIGIN          TITLE                               │
+│ > codex   wip      3m    Personal        Restore saved filters               │
+│   agy     success  2h    Personal        Fix the mobile menu                 │
+│   claude  failure  1d    Personal        Investigate a flaky test            │
+│   codex   —        2d    Personal        Sketch the settings page            │
+└──────────────────────────────────────────────────────────────────────────────┘
+ Tab origin   p projects   v archive   r reset   i details   a archive/restore
+ Enter resume    / search    f filters    Space actions    ? help    Esc exit
+```
+
+### Find the right conversation
+
+- **You started in Codex and switched to Antigravity.** Open `harness resume with codex`. Only Codex history loads initially. Press `f`, move down to Agent and use ← or → to pick `agy` or All agents. Each additional catalog loads on demand. Enter closes the filter panel. Press `r` to clear search and restore the original filters, including Codex.
+- **You want last week’s unfinished work.** Press `f`. Set Verdict to `wip` and Updated to 7 days. Press Enter, then `/` and type `saved filters`. Enter finishes editing. Check the selected row with `i`, return with Esc and press Enter from the list to resume.
+- **You remember the review, not the original task.** Press Tab twice from Personal for Agent work. Inspect the evidence with `i`. Back in the list, press `b` for a known parent. This adjusts the filters, even across agents and projects. It selects the parent without starting it.
+- **You finished a task.** Press `a` to archive it locally. From Active, press `v` for Archived, find it and press `a` to restore it. Press `r` to return to the starting view.
+
+| Key | Action in the browser |
+| --- | --- |
+| ↑ / ↓ or `k` / `j` | Move the selection. Page Up, Page Down, Home and End also work. |
+| `/` | Search title, project, path, model or ID. Every word must match. Ctrl+U clears the search while editing. |
+| `f` | Choose Project, Agent, Origin, Verdict, Updated or Archive with ↑ and ↓. Change values with ← and →. Filters apply together as you edit. |
+| Tab / Shift+Tab | Cycle Personal, All origins, Agent work, Batch and Unknown. |
+| `p` / `v` / `r` | Toggle all projects, cycle Active → Archived → Both or reset to the starting view. |
+| `i` / `?` | Inspect the session or see keys and source status. Scroll with `j` and `k`. |
+| Space | Open actions. Resume, archive, restore or correct the inferred origin where available. |
+| Enter / Esc | Open the selection or go back. Esc from the list exits. |
+
+### What belongs in the list
+
+**Project.** harness resolves the recorded working directory to its nearest Git worktree or a more specific configured project. Outside both, it matches the directory itself. Sibling worktrees stay separate. Use `p` and search for a path to widen the scope. The browser checks the selected session before launching its exact ID in the recorded directory. For a different project or `--yolo`, review the agent and directory and confirm with `y`. Changing the Agent filter keeps the requested permission mode.
+
+**Verdict.** harness joins local history to notes by agent and UUID. A manual title wins. An unnamed Codex thread may show a short first-line prompt preview marked with ›. This can expose prompt text on a shared screen. A note by itself cannot bring a deleted conversation back.
+
+**Origin.** Interactive CLI records and tracked Antigravity roots normally appear under Personal. Subagents and linked tasks appear under Agent work. Nested tasks require their parent. A reference in another note alone leaves an independent personal session resumable. Batch includes recognized exec, headless and SDK runs. Check Unknown for untracked Antigravity sessions. An agent driving a terminal can look like a human. Use Space to mark a standalone session as personal or agent work, or return to automatic detection.
+
+**Storage.** Archive and origin corrections are local to harness under `~/.local/state/harness/resume/` or the configured state directory. They leave native history, transcripts and notes untouched. Existing Claude tags stay in place. harness no longer writes them, and ignores the old `[claude] tag` setting.
+
+### If something goes wrong
+
+- **Unexpected argument.** End `harness resume with` at the agent name. `harness resume with codex resume` and `harness resume with claude --resume` both ask for the session twice. Omit the last argument to browse. Put `--yolo` once, immediately after `resume` for all agents or after `with` for one. `--`, flags, prompts and IDs after the agent fail before history loads (exit 2). Use `harness resume with --help` for browser help or `harness with codex --help` for agent help.
+- **No match.** Reset with `r`, then check Agent in `f`, All origins with Tab, other projects with `p` and archived rows with `v`. Open `?` to distinguish a catalog that has yet to load from partial results or an error. Other agents remain usable.
+- **Missing history.** Codex uses the current account’s `codex app-server` index (CLI 0.180.0 or newer). Antigravity needs local CLI conversation files, logs and workspace metadata. Claude uses the edges of top-level transcripts. An unavailable CLI, missing metadata or an ambiguous workspace may limit what you can see or open.
+- **Launch check failed.** The browser keeps the selection. Check the saved path with `i`. Finish an active Antigravity conversation or Claude background session first. Reopen the browser after fixing a missing CLI or stale history. Esc cancels a pending check.
+- **Basic terminal.** `TERM=dumb` offers a numbered personal list in this project, scoped to the requested agent. Enter a number to continue or leave it blank to cancel. If the requested catalog fails, harness exits with status 1. The browser needs a terminal for input and diagnostics.
+
+### Commands in notes
+
+Already know the ID or need native flags such as `--model`? Use `harness with`. It forwards everything after the agent to its CLI. The `session` field of each note contains a command you can paste directly into a terminal.
 
 ```sh
 harness with agy --conversation 52a9bd98-b54a-4d25-a1d6-6677410a1cbd
 harness with codex resume 01a21d7e-562f-7cb3-b217-5783ed110166
+harness with claude --resume 127ac710-f8a7-458a-955a-bf88c6b492ad
 ```
 
 It goes through harness, so the resumed session lands in the same note and
@@ -407,7 +466,7 @@ the verdict when the session ran elsewhere.
 
 ## Tested CLIs
 
-Checked on macOS with Antigravity CLI 1.6.5, Codex CLI 0.180.0 and Claude Code 2.1.358. The real-agent test uses temporary settings and a temporary Logbook. Sign in first. Model calls use your accounts and the agents can retain their own history.
+Checked on macOS with Antigravity CLI 1.6.7, Codex CLI 0.180.0 and Claude Code 2.1.352. The real-agent test uses temporary settings and a temporary Logbook. Sign in first. Model calls use your accounts and the agents can retain their own history.
 
 ## Repository
 

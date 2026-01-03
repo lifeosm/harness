@@ -94,7 +94,7 @@ export const engines = [
     name: 'Antigravity CLI',
     rows: [
       ['start', 'harness with agy'],
-      ['resume', 'harness with agy --conversation <id>'],
+      ['resume', 'harness resume with agy'],
       ['hooks', 'SessionStart · PreInvocation · Stop'],
       ['session', 'Local by default via --no-server'],
     ],
@@ -104,7 +104,7 @@ export const engines = [
     name: 'Codex',
     rows: [
       ['start', 'harness with codex'],
-      ['resume', 'harness with codex resume <id>'],
+      ['resume', 'harness resume with codex'],
       ['hooks', 'SessionStart · Stop · SubagentStart'],
       ['watch out', 'hooks run only after you trust them in /hooks'],
     ],
@@ -144,7 +144,7 @@ export const phases = [
   { n: '00', title: 'Foundation', text: 'Set up the Logbook and keep the command that takes you back to unfinished work.' },
   { n: '01', title: 'Core', text: 'Shipped in v0.1.0: a note per session in your Logbook, with your verdict, the context a review needs and a short summary.' },
   { n: '02', title: 'Hooks', text: 'The first agent hooks and the exit prompt shipped in v0.1.0. Antigravity CLI joined in v0.3.0.' },
-  { n: '03', title: 'WIP board', text: 'harness wip lists the sessions in progress, and since v0.2.0 every note keeps the command that resumes it. Next: the sessions a renamed folder lost.', state: 'now' },
+  { n: '03', title: 'Session browser', text: 'Run harness resume to find a session by project, agent or verdict. Archive it locally when you’re done. Restore it whenever you need it.', state: 'now' },
   { n: '04', title: 'Auto marks', text: 'Layered signals: rejected edits and corrections, git state, then an opt-in daily judge for the rest, with its confidence.' },
   { n: '05', title: 'Review', text: 'A local queue to confirm marks in minutes a week, and the success rate per agent, project and cause.' },
   { n: '06', title: 'Self-improvement', text: 'Failures grouped by cause become proposed edits to rules, skills and prompts, each measured afterwards.' },
