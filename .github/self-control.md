@@ -34,7 +34,7 @@ is proven or moved into an issue.
   marks. What fails becomes an issue.
 
 - [ ] **With Codex's shared server running**, on the released build
-  ([HRNS-24](issues/HRNS-24.md), [HRNS-22](issues/HRNS-22.md)): `harness with
+  ([HRNS-24](issues/HRNS-24.md)): `harness with
   codex` and `harness with codex resume <id>` get a note on the first turn and
   a card after exit; so does `harness with codex fork --last`; `/new` gets a
   second note and card, also after `resume`; two launches in one folder
@@ -43,14 +43,27 @@ is proven or moved into an issue.
   intact, and resumes it writable once the server lets it go. What fails becomes an issue, and a fix of shipped
   behaviour goes into the next patch.
 
-- [ ] **On the released v0.4.0 build in a real terminal**, verify the browser
-  from [HRNS-34](issues/HRNS-34.md) on light and dark themes. This replaces
-  the Claude tag check from [HRNS-28](issues/HRNS-28.md) because harness
-  no longer writes tags. Find one session of each CLI from a subdirectory,
-  check the note verdict, switch to agent work and back, archive and restore,
-  then resume the right ID and cwd. Confirm the existing tag survives a mark
-  and an active conversation stays protected. Open a follow-up issue
-  if any of these checks fails.
+- [ ] **On v0.4.1 or later in a real terminal**, finish the browser checks
+  from [HRNS-34](issues/HRNS-34.md) and [HRNS-35](issues/HRNS-35.md).
+  From a project subdirectory, find a session for each CLI. Check that
+  Tab reveals the advertised number of hidden matches without losing
+  the query and that `b` selects the parent of a Codex task.
+  For an older Antigravity session matched
+  through local history, inspect the evidence with `i`, change the origin
+  with Space, reopen the browser and verify the choice. Restore the original
+  setting. On light and dark themes, compare each CLI verdict with its
+  note. Archive and restore a disposable session across launches, then
+  resume the expected ID in its original working directory.
+  Confirm that a mark preserves an existing Claude tag and the browser
+  protects an active conversation. File an issue for any failure.
+
+- [ ] **On the next live Antigravity CLI run** ([HRNS-32](issues/HRNS-32.md),
+  [HRNS-33](issues/HRNS-33.md)), use a disposable project. Check that a
+  completed turn produces one note, the card and the summary watch.
+  Resume the same ID and confirm the note is reused. Run
+  `harness resume with --yolo agy`, check the confirmation and cancel
+  before starting the agent. File any mismatch with the CLI version and
+  launch mode.
 
 ## Decisions waiting
 
@@ -58,24 +71,16 @@ is proven or moved into an issue.
   как устроен конец сессии" in Sparkle and accept or reject its risks and
   decisions, especially the files that grow without bound: `harness.log`, the
   session records in `sessions/`, the backups ([HRNS-6](issues/HRNS-6.md)), the
-  empty summary locks and the prompt copies. What is not accepted becomes an
+  empty summary locks and the prompt copies. See [HRNS-36](issues/HRNS-36.md)
+  for the agreed retention rules. Any remaining unaccepted risk becomes an
   issue; the decisions D1–D21 are in
   [the v0.2.0 report](reports/20261129T103625Z.md).
 
 ## Follow-ups without an issue
 
-- [ ] **Before the next release after v0.3.0**, replace the Sushi summary
+- [ ] **Overdue since v0.3.1**, replace the Sushi summary
   keys with keys issued for harness (from [HRNS-4](issues/HRNS-4.md)).
-  Verify the keys under `org.octolab.harness` in Keychain and run
-  `tests/e2e.sh` with the new OpenAI key. If a key is missing or the
-  summary fails, correct the project or credentials and rerun the test.
-
-- [ ] **Open from v0.3.0 planning**, file the retention work alongside
-  [HRNS-6](issues/HRNS-6.md). The Antigravity release leaves retention
-  unchanged. Keep the rules agreed on 2026-11-29 in the issue. Cap
-  `harness.log` at launch with one `.1` copy and never rotate it in a hook.
-  Remove a record in `sessions/` only if its note exists and its launch
-  ended more than N days ago. Test that a resumed thread still links to its
-  root. Keep the summary locks. Drop a copy in `prompts/` only once no note
-  names its sha. If the work is dropped, record the reason here before
-  removing this item.
+  Verify the issuing projects for both keys under `org.octolab.harness`
+  in Keychain and run `tests/e2e.sh` with the new OpenAI key.
+  If a key is missing or the summary fails, correct the project or
+  credentials and rerun the test.
