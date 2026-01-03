@@ -23,7 +23,7 @@ export default function Resume() {
       <main id="main" className="changelog">
         <article className="release">
           <header className="changelog-head">
-            <p className="eyebrow"><span className="eyebrow-dot" />TERMINAL GUIDE · V0.4.0</p>
+            <p className="eyebrow"><span className="eyebrow-dot" />TERMINAL GUIDE · V0.4.1</p>
             <h1>Resume a <span className="release-tag">session.</span></h1>
             <p className="lead">Run <code>harness resume</code> from your project. Start with your own conversations across Antigravity CLI, Codex and Claude Code. Pick a row with ↑ and ↓, inspect it with <kbd>i</kbd> and press Enter from the list to continue.</p>
           </header>
