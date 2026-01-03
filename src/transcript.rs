@@ -1,5 +1,4 @@
-//! Reading transcripts of Antigravity CLI, Codex and Claude Code. harness never rewrites them;
-//! the one record it may append, the session tag, is `tag.rs`.
+//! harness reads transcripts and never writes to them.
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;

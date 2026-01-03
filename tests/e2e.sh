@@ -48,11 +48,11 @@ mkdir -p "$CODEX_HOME"
 ln -s "$user_codex/auth.json" "$CODEX_HOME/auth.json"
 printf '[features]\nhooks = true\n' >"$CODEX_HOME/config.toml"
 
-# The tags of a Claude note's transcript, one per line, as harness appended them.
-tags() {
+# Check the bytes only after the real agent has finished its own writes.
+transcript_checksum() {
   local t
   t=$(sed -n 's/^  "transcript": "\(.*\)",*$/\1/p' "$1" | head -1)
-  grep '"type":"tag"' "${t/#\~/$HOME}" | sed 's/.*"tag":"\([^"]*\)".*/\1/'
+  shasum "${t/#\~/$HOME}"
 }
 hook() { printf '[{"hooks":[{"type":"command","command":"%s hook %s","timeout":10}]}]' "$bin" "$1"; }
 cat >"$sandbox/claude.json" <<EOF
@@ -171,8 +171,6 @@ grep -q '"kind": "subagent"' "$note" || fail "subagent thread"
 grep -q '"ref": "codex-' "$note" || fail "nested codex thread"
 [ "$(ls "$stream" | wc -l)" -eq 1 ] || fail "a thread got its own note"
 ok "root note with a subagent and a nested codex exec in threads"
-[ "$(tags "$note")" = wip ] || fail "no card, yet the tag follows the note: got '$(tags "$note")'"
-ok "the launcher tags the Claude session with its verdict"
 
 # 3. A Codex root through a terminal: the launcher asks, failure asks why.
 #    TERM=dumb asks by line; the card itself is checked by hand (HRNS-16).
@@ -199,9 +197,10 @@ ok "session holds the resume command"
 # 4. harness mark and harness wip.
 key=$(basename "$note" .md)
 grep -q "${key:0:15}" <<<"$("$bin" wip)" || fail "wip does not list the claude session"
+before=$(transcript_checksum "$note")
 "$bin" mark success "${key#claude-}" >/dev/null
 grep -q '^result: success$' "$note" || fail "mark"
-[ "$(tags "$note" | tail -1)" = success ] || fail "mark did not replace harness's own tag"
+[ "$(transcript_checksum "$note")" = "$before" ] || fail "mark changed the transcript"
 grep -q "${key:0:15}" <<<"$("$bin" wip)" && fail "wip lists a marked session"
 ok "mark by id prefix; wip lists only sessions in progress"
 
@@ -260,8 +259,6 @@ case "$resume" in "harness with claude --resume "*) ;; *) fail "session is not a
 TERM=dumb expect "$sandbox/keep.exp" "$bin" with claude -p --resume "${resume##* }" --setting-sources local \
   --settings "$sandbox/claude.json" --model claude-haiku-5-5 "Reply AGAIN" >/dev/null
 grep -q '^result: success$' "$note" || fail "the verdict changed on Enter"
-# A resumed Claude stamps the tag it adopted again; only the last one counts.
-[ "$(tags "$note" | tail -1)" = success ] || fail "the tag is not the verdict kept"
 [ "$(ls "$stream"/claude-*.md | wc -l)" -eq 2 ] || fail "the resumed session got a note of its own"
 ok "a session resumed from its note lands in the same note and keeps its verdict"
 
