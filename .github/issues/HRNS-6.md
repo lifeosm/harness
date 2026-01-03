@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-28T18:45:25Z
-updatedAt: 2026-11-29T14:48:06Z
-lastEditedAt: 2026-11-29T14:48:05Z
+updatedAt: 2027-01-02T13:33:00Z
+lastEditedAt: 2027-01-02T13:33:00Z
 closedAt: null
 ---
 
@@ -25,26 +25,29 @@ closedAt: null
 
 ## Motivation
 
-Before every write to `~/.claude/settings.json` or `~/.codex/hooks.json`, `harness init` and `harness hooks install|uninstall` copy the old file to `~/.local/state/harness/backups/<file>.<timestamp>`. Nothing ever removes them: each change of the hooks or an upgrade that moves the binary adds two files forever (since v0.2.1 a reinstall that changes nothing adds none). Nor can the user see what a copy holds or bring one back without reading JSON by hand. A backup is worth keeping only while it can still be the way back.
+When harness changes an existing hook file or its own configuration, it saves the previous contents in `~/.local/state/harness/backups/`. Copies accumulate under four names, `agy-hooks.json` for Antigravity, `hooks.json` for Codex, `settings.json` for Claude Code and `config.toml` for harness. Users must inspect and restore these copies by hand.
+
+The default source paths are `~/.gemini/config/hooks.json`, `~/.codex/hooks.json`, `~/.claude/settings.json` and `~/.config/harness/config.toml`. Reinstalling unchanged hooks must leave the backup directory untouched. A backup is worth keeping only while it can still be the way back.
 
 ## PoC
 
 ```bash
 $ harness hooks backups
-settings.json  2026-11-28 21:10  hooks: LifeOS Harness → /opt/homebrew/bin/harness
-settings.json  2026-11-28 20:23  hooks: LifeOS Harness → /opt/homebrew/Cellar/harness/0.1.0/bin/harness
-hooks.json     2026-11-28 21:10  …
-$ harness hooks restore settings.json 2026-11-28T20:23
+settings.json  20261128T211000  hooks: LifeOS Harness → /opt/homebrew/bin/harness
+settings.json  20261128T202300  hooks: LifeOS Harness → /opt/homebrew/Cellar/harness/0.1.0/bin/harness
+hooks.json     20261128T211000  …
+$ harness hooks restore settings.json 20261128T202300
 ```
 
 ## Acceptance criteria
 
 - [ ] At most N copies are kept per file (5 by default, `[hooks] backups = N` in the config); the oldest go first, after a new copy is written.
 - [ ] A copy is written only when the file changes, as now; a write that fails leaves the copies as they were.
-- [ ] `harness hooks backups` lists the copies per file, newest first, with what the harness hooks in each pointed to.
-- [ ] `harness hooks restore <file> [<timestamp>]` puts a copy back, after copying the current file first; without a timestamp it takes the newest.
+- [ ] `harness hooks backups` lists the copies per file, newest first, with the target of each harness hook. Identify configuration copies without printing their contents.
+- [ ] `harness hooks restore <file> [<stamp>]` puts a copy back, after copying the current file first; without a stamp it takes the newest. Accept the numeric suffix that distinguishes copies made in the same second.
+- [ ] Test all four files, including two backups in one second. Restoring Antigravity hooks must leave Codex hooks untouched and vice versa.
 - [ ] README says where the copies live and how many are kept.
 
 ## Out of scope
 
-Backups of files other than the two settings files; versioning them in git.
+Backups of files other than these four files; versioning them in git.

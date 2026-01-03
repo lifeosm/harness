@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-30T09:45:46Z
-updatedAt: 2026-11-30T09:45:46Z
-lastEditedAt: null
+updatedAt: 2027-01-02T13:33:11Z
+lastEditedAt: 2027-01-02T13:33:11Z
 closedAt: null
 ---
 
@@ -39,7 +39,7 @@ permissions: bypass        # approvals off; sandbox: off
 - [ ] Investigation, before code, with the versions and the date in a dated spec in `docs/specs/`: where each agent records the mode of a session (hook input, transcript), for the agent's flag and for its configuration, and how it changes on resume or within a session. Codex's hook `permission_mode` alone does not show the sandbox: `-a never -s read-only` reads as `bypassPermissions` (`codex-rs/core/src/hook_runtime.rs`, `rust-v0.172.0`), so approvals and sandbox are separate facts.
 - [ ] The note records the mode as the spec defines it: approvals and sandbox apart, `unknown` when it cannot be read, and a rule for a mode that changes within the session.
 - [ ] The field is optional and additive under `harness/session@1` (decision D21 in `.github/reports/20261129T103625Z.md`): notes without it read as before, a fixture of an old note proves it.
-- [ ] Tests cover both agents, the agent's flag, its configuration, `--yolo`, a resumed session and an unreadable mode.
+- [ ] Test Antigravity CLI, Codex and Claude Code with native flags, configuration, a normal resume without a bypass, `harness with --yolo`, `harness resume --yolo` and an unreadable mode. Distinguish a requested bypass from the effective permissions. If the Antigravity capability check fails ([[HRNS-33]]), the request alone must never count as a bypass.
 
 ## Out of scope
 

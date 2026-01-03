@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-11-29T08:59:02Z
-updatedAt: 2026-11-29T09:19:12Z
-lastEditedAt: 2026-11-29T09:19:12Z
+updatedAt: 2027-01-02T13:33:07Z
+lastEditedAt: 2027-01-02T13:33:07Z
 closedAt: null
 ---
 
@@ -38,7 +38,8 @@ headless: verdict left wip; the note waits for a human or a rule
 ## Acceptance criteria
 
 - [ ] A design note in `docs/specs/` answers, for ssh, cloud and headless sessions: where the transcript is read, where the note is written, who gives the verdict and when (later by a human, a rule such as the exit code, or a judge model, always marked as not human), and what the card and the summary do without a TTY.
-- [ ] It lists what in v0.2.0 is local-only (keychain, terminal queries, paths in the hooks) and what each case would need, with facts about Claude Code and Codex checked against their documentation.
+- [ ] Start from v0.4.1 and identify local dependencies (Keychain, terminal queries, hook paths and the session browser). For each environment, explain how to replace or meet those dependencies. Verify all three agents against versioned documentation.
+- [ ] Cover the Antigravity invocations harness excludes from local tracking (`--hub`, `--remote-agent`, `--remote-control`, `--server` and `acp`). Separate CLI sessions from App and IDE activity. Explain how Batch and Agent work relate to each case and when a session is safe to resume.
 - [ ] It proposes follow-up issues, or says why a case should stay out.
 
 ## Out of scope

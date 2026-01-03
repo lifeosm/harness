@@ -16,8 +16,8 @@ state: OPEN
 stateReason: null
 duplicateOf: null
 createdAt: 2026-12-03T19:37:36Z
-updatedAt: 2026-12-03T19:37:36Z
-lastEditedAt: null
+updatedAt: 2027-01-02T12:28:05Z
+lastEditedAt: 2027-01-02T12:28:05Z
 closedAt: null
 ---
 
@@ -30,14 +30,14 @@ Two jobs wait for a macOS runner: `Checking` in `ci.yml` and `Releasing` in `cd.
 ## Scope
 
 - `cd.yml`: GoReleaser builds `aarch64-apple-darwin` and `x86_64-apple-darwin` on Linux by cross-compiling (for example its `zig` builder via cargo-zigbuild, or osxcross), with the same archive names, checksums and Formula as today.
-- `ci.yml`: fmt, clippy and the unit tests run on Linux. Code behind `cfg(target_os = "macos")` (`proc_info` in `src/hook.rs`) and macOS-only commands (`security` in `src/keys.rs`, `open` in `src/launcher.rs`) is still type-checked for macOS, for example `cargo clippy --target aarch64-apple-darwin`, so a Linux run does not hide a break on the only platform harness ships for.
+- `ci.yml`: fmt, clippy and the unit tests run on Linux. Code behind `cfg(target_os = "macos")` (`proc_info` in `src/hook.rs` and `argv` in `src/agy.rs`) and macOS-only commands (`security` in `src/keys.rs`, `open` in `src/launcher.rs`) is still type-checked for macOS, for example `cargo clippy --target aarch64-apple-darwin`, so a Linux run does not hide a break on the only platform harness ships for.
 - What only a Mac can prove is named: the release no longer runs the built binary (`Check the built binary`, `harness --version`), and the macOS-only paths are no longer executed by tests in CI. Either a small macOS job stays for them, off the critical path of the release, or the check moves to the release steps (`brew upgrade` and `harness --version` after the push, as the release plan already does).
 
 ## Acceptance criteria
 
 - [ ] `cd.yml` builds and publishes both macOS archives from an `ubuntu-24.04` job; a dispatch snapshot and a real tag produce the same file names and a Formula that `brew install` takes on an Apple Silicon and an Intel Mac (the Intel one at least by `file` on the binary).
 - [ ] The binaries are signed or not exactly as today: nothing changes for Gatekeeper on a brew install.
-- [ ] `ci.yml` runs on Linux and still fails on a macOS-only compile error (checked once by breaking `proc_info` on a branch).
+- [ ] `ci.yml` runs on Linux and still fails on a macOS-only compile error (check `proc_info` and Antigravity argument detection in `argv` with deliberate compile errors on a test branch).
 - [ ] AGENTS.md and the comments in `ci.yml`, `cd.yml` and `.goreleaser.yml` that say the build runs on a Mac are updated; the release steps say where the binary is first run.
 - [ ] The time from tag to the `brew` job and from push to a green `ci` is measured before and after and written in the pull request.
 
