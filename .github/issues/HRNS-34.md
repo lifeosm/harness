@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2027-01-01T17:20:44Z
-updatedAt: 2027-01-01T18:48:06Z
+updatedAt: 2027-01-01T18:52:47Z
 lastEditedAt: 2027-01-01T18:48:06Z
-closedAt: null
+closedAt: 2027-01-01T18:52:47Z
 ---
 
 # resume: browse and filter sessions across agents in the terminal
