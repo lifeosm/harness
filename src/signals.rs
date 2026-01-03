@@ -278,9 +278,13 @@ pub fn restore_terminate(old: Terminate) {
 /// are read one by one from the descriptor, so nothing typed after the line
 /// is kept in a buffer away from the shell.
 pub fn read_line() -> std::io::Result<Option<String>> {
+    read_line_until(asked_to_stop)
+}
+
+pub fn read_line_until(stop: impl Fn() -> bool) -> std::io::Result<Option<String>> {
     let mut bytes = Vec::new();
     loop {
-        if asked_to_stop() {
+        if stop() {
             return Ok(None);
         }
         let mut fd = libc::pollfd {

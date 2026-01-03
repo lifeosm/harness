@@ -130,8 +130,31 @@ impl Help {
     }
 }
 
+/// Metadata comes from other worktrees. Resolve the CLI only on absolute
+/// PATH entries before changing directories, including for the help probe.
+pub fn local_command(agent: &str, dir: &std::path::Path) -> std::io::Result<Command> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let bin = std::env::split_paths(&path)
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join(agent))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, format!("No {agent} on absolute PATH")))?;
+    let mut cmd = Command::new(bin);
+    cmd.current_dir(dir);
+    Ok(cmd)
+}
+
 /// One bounded help probe. Antigravity writes its help to stderr.
-pub fn probe(bin: &str) -> Result<Help, &'static str> {
+#[cfg(test)]
+fn probe(bin: &str) -> Result<Help, &'static str> {
+    probe_with(bin, Command::new(bin))
+}
+
+pub fn probe_with(bin: &str, mut program: Command) -> Result<Help, &'static str> {
     // Allow a cold agy startup without changing the Codex launch budget.
     let (limit, timeout) = if bin == "agy" {
         (Duration::from_secs(3), "`agy --help` timed out after 3s")
@@ -140,7 +163,7 @@ pub fn probe(bin: &str) -> Result<Help, &'static str> {
     };
     let io_error = "could not read CLI help";
     let (mut out, writer) = std::io::pipe().map_err(|_| io_error)?;
-    let mut child = Command::new(bin)
+    let mut child = program
         .arg("--help")
         .stdin(Stdio::null())
         .env_remove("HARNESS_TOKEN")
@@ -152,6 +175,7 @@ pub fn probe(bin: &str) -> Result<Help, &'static str> {
         .stdout(writer)
         .spawn()
         .map_err(|_| "could not start the CLI for --help")?;
+    drop(program); // Close our copies of the pipe writers before reading to EOF.
     // One bound for the exit and the output: a wrapper that leaves a child
     // holding the pipe must not hold the launch.
     let (tx, rx) = std::sync::mpsc::channel();

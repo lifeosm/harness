@@ -16,6 +16,7 @@ mod progress;
 mod prompt;
 mod provider;
 mod report;
+mod resume;
 mod signals;
 mod state;
 mod store;
@@ -83,6 +84,8 @@ enum Cmd {
         #[arg(allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Browse local sessions and continue one. Press ? for filters and actions.
+    Resume(resume::cli::Resume),
     /// Set the result of a session: success, failure or wip.
     Mark {
         #[arg(value_parser = ["success", "failure", "wip", "s", "f", "w"])]
@@ -165,7 +168,11 @@ fn agent_args_as_is(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse_from(agent_args_as_is(std::env::args_os().collect()));
+    let argv = std::env::args_os().collect::<Vec<_>>();
+    if let Err(err) = resume::cli::check(&argv) {
+        err.exit()
+    }
+    let cli = Cli::parse_from(agent_args_as_is(argv));
     if let Cmd::Hook { agent } = &cli.command {
         return ExitCode::from(hook::run(agent) as u8);
     }
@@ -173,8 +180,10 @@ fn main() -> ExitCode {
     // `head` expects, instead of a panic. Not a hook (exit 0 always), not
     // `with` (the agent's exit code), not the worker, and not `key set`,
     // whose pipe to `security` must report an error, not end harness.
-    let quiet_pipe = !matches!(cli.command, Cmd::With { .. } | Cmd::Summarize { log: true, .. })
-        && !matches!(&cli.command, Cmd::Key { action, .. } if action == "set");
+    let quiet_pipe = !matches!(
+        cli.command,
+        Cmd::With { .. } | Cmd::Resume(_) | Cmd::Summarize { log: true, .. }
+    ) && !matches!(&cli.command, Cmd::Key { action, .. } if action == "set");
     if quiet_pipe {
         // SAFETY: restoring the default of one signal before any thread starts.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
@@ -197,6 +206,7 @@ fn run(cmd: Cmd) -> Result<i32> {
             agent,
             args,
         } => return launcher::run(&agent, &args, no_wait, yolo),
+        Cmd::Resume(args) => return args.run(),
         Cmd::Mark { result, session, why } => {
             let cfg = Config::load()?;
             let result = launcher::parse_result(&result, "wip").unwrap_or(result);

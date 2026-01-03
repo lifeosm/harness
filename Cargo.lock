@@ -496,6 +496,7 @@ dependencies = [
  "clap",
  "crossterm",
  "libc",
+ "percent-encoding",
  "ratatui",
  "serde",
  "serde_json",

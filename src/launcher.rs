@@ -29,6 +29,10 @@ use crate::ui;
 use crate::watch;
 
 pub fn run(agent: &str, args: &[String], no_wait: bool, yolo: bool) -> Result<i32> {
+    run_in(agent, args, no_wait, yolo, None)
+}
+
+pub fn run_in(agent: &str, args: &[String], no_wait: bool, yolo: bool, dir: Option<&std::path::Path>) -> Result<i32> {
     let nested = std::env::var("HARNESS_TOKEN")
         .ok()
         .and_then(|t| state::load_launch(&t))
@@ -39,7 +43,13 @@ pub fn run(agent: &str, args: &[String], no_wait: bool, yolo: bool) -> Result<i3
         Config::load()?
     };
     let shared = cfg.codex.shared_server;
-    let plan = invocation::plan(agent, args, yolo, shared, || invocation::probe(agent));
+    let command = || match dir {
+        Some(dir) => invocation::local_command(agent, dir),
+        None => Ok(Command::new(agent)),
+    };
+    let plan = invocation::plan(agent, args, yolo, shared, || {
+        invocation::probe_with(agent, command().map_err(|_| "CLI unavailable")?)
+    });
     if agent == "claude" && !plan.informational {
         say!(
             "Time to declaude. Anthropic built its models on humanity’s shared knowledge. We believe it abuses its position and sometimes treats users and their work unethically. Try `harness with agy` or `harness with codex`. https://harness.octolab.org/declaude/"
@@ -48,7 +58,13 @@ pub fn run(agent: &str, args: &[String], no_wait: bool, yolo: bool) -> Result<i3
     if let Some(why) = plan.yolo_left_out {
         say!("harness: --yolo left out: {why}");
     }
-    let mut cmd = Command::new(agent);
+    let mut cmd = match command() {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            say!("harness: cannot run {agent}: {e}");
+            return Ok(127);
+        }
+    };
     cmd.args(&plan.args);
     // A shared server can outlive us and run other users' conversations.
     // Never let a token (including an outer launch's) reach that process.
@@ -67,7 +83,7 @@ pub fn run(agent: &str, args: &[String], no_wait: bool, yolo: bool) -> Result<i3
         token: token.clone(),
         agent: agent.to_string(),
         pid: std::process::id(),
-        cwd: crate::paths::abbrev(&cwd),
+        cwd: crate::paths::abbrev(dir.unwrap_or(&cwd)),
         started_at: state::now(),
         ended_at: None,
         roots: vec![],

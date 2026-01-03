@@ -307,7 +307,7 @@ fn void() -> Color {
 }
 
 /// An accent sets both colours: dark text on the accent.
-fn accent_bg(a: Accent) -> Style {
+pub(crate) fn accent_bg(a: Accent) -> Style {
     match color(a) {
         Some(c) => Style::default().fg(void()).bg(c),
         None => Style::default(),
@@ -315,14 +315,14 @@ fn accent_bg(a: Accent) -> Style {
 }
 
 /// The mark alone: the accent on dark, so it reads on a light theme too.
-fn accent_fg(a: Accent) -> Style {
+pub(crate) fn accent_fg(a: Accent) -> Style {
     match color(a) {
         Some(c) => Style::default().fg(c).bg(void()),
         None => Style::default(),
     }
 }
 
-fn badge(text: &str, a: Accent) -> Span<'static> {
+pub(crate) fn badge(text: &str, a: Accent) -> Span<'static> {
     if ui::mode().tier == Tier::None {
         Span::raw(format!("[{text}]"))
     } else {
@@ -366,7 +366,7 @@ impl LineEdit {
         }
     }
 
-    fn insert(&mut self, s: &str) {
+    pub(crate) fn insert(&mut self, s: &str) {
         let s: String = s.chars().filter(|c| !c.is_control()).collect();
         self.text.insert_str(self.at, &s);
         self.at += s.len();
@@ -380,40 +380,40 @@ impl LineEdit {
         self.text[self.at..].graphemes(true).next().map(|g| self.at + g.len())
     }
 
-    fn backspace(&mut self) {
+    pub(crate) fn backspace(&mut self) {
         if let Some(i) = self.prev() {
             self.text.replace_range(i..self.at, "");
             self.at = i;
         }
     }
 
-    fn delete(&mut self) {
+    pub(crate) fn delete(&mut self) {
         if let Some(j) = self.next() {
             self.text.replace_range(self.at..j, "");
         }
     }
 
-    fn left(&mut self) {
+    pub(crate) fn left(&mut self) {
         if let Some(i) = self.prev() {
             self.at = i;
         }
     }
 
-    fn right(&mut self) {
+    pub(crate) fn right(&mut self) {
         if let Some(j) = self.next() {
             self.at = j;
         }
     }
 
-    fn home(&mut self) {
+    pub(crate) fn home(&mut self) {
         self.at = 0;
     }
 
-    fn end(&mut self) {
+    pub(crate) fn end(&mut self) {
         self.at = self.text.len();
     }
 
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.text.clear();
         self.at = 0;
     }
