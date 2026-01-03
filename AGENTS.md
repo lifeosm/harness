@@ -6,7 +6,7 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 
 ## Ground rules
 
-- v0.3.0 tracks Antigravity CLI, Codex and Claude Code. Keep causes, the
+- v0.3.1 tracks Antigravity CLI, Codex and Claude Code. Keep causes, the
   weekly review and the success rate labelled as plans.
 - Antigravity CLI shares its hook file with App and IDE. Accept only CLI
   logs bound to their conversation ID and never write to them.
