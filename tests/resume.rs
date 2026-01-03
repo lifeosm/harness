@@ -44,7 +44,10 @@ fn run(cmd: &mut Command, keys: &[u8]) -> i32 {
 fn drive(cmd: &mut Command, keys: &[u8], wait_for: &str) -> i32 {
     interact(cmd, &[(wait_for, keys)])
 }
-fn interact(cmd: &mut Command, mut steps: &[(&str, &[u8])]) -> i32 {
+fn interact(cmd: &mut Command, steps: &[(&str, &[u8])]) -> i32 {
+    capture(cmd, steps).0
+}
+fn capture(cmd: &mut Command, mut steps: &[(&str, &[u8])]) -> (i32, String) {
     let home = cmd.get_current_dir().unwrap().to_owned();
     let mut interrupted = None;
     let (mut m, mut s) = (0, 0);
@@ -105,7 +108,7 @@ fn interact(cmd: &mut Command, mut steps: &[(&str, &[u8])]) -> i32 {
                 // SAFETY: signal zero checks that the fake CLI was reaped.
                 assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
             }
-            return status.code().unwrap();
+            return (status.code().unwrap(), String::from_utf8_lossy(&bytes).into_owned());
         }
     }
     let _ = child.kill();
@@ -209,6 +212,91 @@ fn resumes_exact_id_in_recorded_directory_and_returns_agent_status() {
         assert!(args.ends_with(&format!("{option}\n{ID}\n")), "{args}");
         assert!(!args.contains("dangerously"));
     }
+}
+
+#[test]
+fn agy_history_only_promotes_an_independent_conversation_in_the_same_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path().canonicalize().unwrap();
+    setup(&h, "agy");
+    fs::remove_file(h.join(format!("Logbook/1. Stream/agy-{ID}.md"))).unwrap();
+    let cli = h.join(".gemini/antigravity-cli");
+    let path = cli.join("history.jsonl");
+    let input = json!({"conversationId":ID,"workspace":h.join("work area"),"timestamp":1,"display":"private"});
+    let choose = || run(browser(&h).args(["with", "agy"]), b"1\n");
+    assert_eq!(choose(), 0);
+    for (field, value) in [
+        ("workspace", json!(h)),
+        ("conversationId", json!("aaaaaaaa-2222-4333-8444-555555555555")),
+    ] {
+        let mut other = input.clone();
+        other[field] = value;
+        file(&path, other.to_string());
+        assert_eq!(choose(), 0);
+    }
+    file(&path, input.to_string());
+    let meta = cli.join("cache/conversation_metadata.json");
+    let saved = fs::read(&meta).unwrap();
+    let mut data: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    data["conversations"][ID]["summary"]["Headless"] = json!(true);
+    file(&meta, data.to_string());
+    assert_eq!(choose(), 0);
+    data["conversations"][ID]["summary"]["Headless"] = json!(false);
+    data["conversations"][ID]["summary"]["WorkspaceURIs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("file:///other"));
+    file(&meta, data.to_string());
+    assert_eq!(choose(), 0);
+    file(&meta, saved);
+    let parent = "aaaaaaaa-2222-4333-8444-555555555555";
+    let linked = h.join(format!(".local/state/harness/sessions/codex-{parent}.json"));
+    file(
+        &linked,
+        json!({
+            "key":format!("codex-{parent}"),"id":parent,"agent":"codex","role":"root",
+            "started_at":"","cwd":h,"threads":[{"ref":format!("agy-{ID}")}]
+        })
+        .to_string(),
+    );
+    assert_eq!(choose(), 0);
+    fs::remove_file(linked).unwrap();
+    let session = h.join(format!(".local/state/harness/sessions/agy-{ID}.json"));
+    let mut record = json!({"key":format!("agy-{ID}"),"id":ID,"agent":"agy","role":"thread",
+        "started_at":"","cwd":h.join("work area"),"root":format!("codex-{parent}")});
+    file(&session, record.to_string());
+    assert_eq!(choose(), 0);
+    record["role"] = json!("root");
+    record["root"] = json!(null);
+    file(&session, record.to_string());
+    data["conversations"][ID]["summary"]["WorkspaceURIs"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    data["conversations"][ID]["summary"]["Title"] = json!("SampleTitle");
+    file(&meta, data.to_string());
+    let (code, screen) = capture(
+        browser(&h).args(["with", "agy"]).env("TERM", "xterm"),
+        &[("SampleTitle", b"i"), ("inferred", b"iq")],
+    );
+    assert_eq!(code, 0);
+    assert!(screen.contains("Tracked") && screen.contains("root") && !screen.contains("private"));
+    fs::remove_file(session).unwrap();
+    let prefs = h.join(format!(".local/state/harness/resume/agy-{ID}.json"));
+    file(&prefs, r#"{"archived":true,"kind":null}"#);
+    assert_eq!(choose(), 0);
+    file(&prefs, r#"{"archived":false,"kind":"Agent"}"#);
+    assert_eq!(choose(), 0);
+    fs::remove_file(&prefs).unwrap();
+    assert!(!h.join("argv").exists());
+    assert_eq!(choose(), 19);
+    assert_eq!(
+        fs::read_to_string(h.join("dir")).unwrap().trim(),
+        h.join("work area").to_str().unwrap()
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), input.to_string());
+    fs::remove_file(cli.join(format!("conversations/{ID}.db"))).unwrap();
+    assert_eq!(choose(), 0);
 }
 
 #[test]

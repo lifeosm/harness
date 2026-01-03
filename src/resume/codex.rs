@@ -29,13 +29,23 @@ fn row(v: &Value) -> Option<Row> {
         return None;
     }
     let source = &v["source"];
-    let parent = v["parentThreadId"]
-        .as_str()
-        .or_else(|| source["subAgent"]["threadSpawn"]["parentThreadId"].as_str())
-        .filter(|p| valid(p))
-        .map(|p| store::key("codex", p));
+    // The broad subAgent query includes internal maintenance threads.
+    if matches!(source["subAgent"].as_str(), Some("compact" | "memory_consolidation")) {
+        return None;
+    }
+    // Codex 0.180 emits snake_case inside thread_spawn even when the
+    // enclosing thread uses camelCase and parentThreadId is null.
+    let parent = [
+        &v["parentThreadId"],
+        &source["subAgent"]["thread_spawn"]["parent_thread_id"],
+        &source["subAgent"]["threadSpawn"]["parentThreadId"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .find(|&p| valid(p) && p != id)
+    .map(|p| store::key("codex", p));
     let (kind, evidence, blocked) = match source.as_str() {
-        _ if parent.is_some() || source.get("subAgent").is_some() => {
+        _ if !v["parentThreadId"].is_null() || source.get("subAgent").is_some() => {
             (Kind::Agent, "Codex subagent", Some("Nested task · resume its parent"))
         }
         Some("cli") if v["threadSource"].is_null() || v["threadSource"] == "user" => {
@@ -166,6 +176,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn account_index_links_spawned_threads_without_exposing_them_as_roots() {
+        let parent = "11111111-2222-4333-8444-555555555555";
+        let id = "22222222-2222-4333-8444-555555555555";
+        let mut v = json!({"id":id,"cwd":"/repo","source":"cli","threadSource":"user","name":"Title"});
+        let root = row(&v).unwrap();
+        assert_eq!((root.kind, root.title.as_str()), (Kind::Personal, "Title"));
+        v["threadSource"] = json!("unrecognized");
+        assert_eq!(row(&v).unwrap().kind, Kind::Unknown);
+        v["parentThreadId"] = json!(null);
+        v["source"] = json!({"subAgent":{"thread_spawn":{"parent_thread_id":parent,"depth":1}}});
+        let child = row(&v).unwrap();
+        assert_eq!(child.parent, Some(store::key("codex", parent)));
+        assert_eq!(child.kind, Kind::Agent);
+        assert!(child.blocked.is_some());
+        v["source"] = json!("cli");
+        v["parentThreadId"] = json!(id);
+        let bad = row(&v).unwrap();
+        assert!(bad.parent.is_none() && bad.blocked.is_some());
+        v["archived"] = json!(true);
+        assert!(row(&v).is_none());
+    }
+
+    #[test]
     fn a_subagent_never_resumes_the_tree_id_and_internal_sources_are_hidden() {
         let parent = "11111111-2222-4333-8444-555555555555";
         let id = "22222222-2222-4333-8444-555555555555";
@@ -174,7 +207,13 @@ mod tests {
         assert_eq!(r.id(), id);
         assert_eq!(r.parent, Some(store::key("codex", parent)));
         assert!(r.blocked.is_some());
-        for source in [json!("mcp"), json!({"internal":"guardian"}), json!("vscode")] {
+        for source in [
+            json!("mcp"),
+            json!({"internal":"guardian"}),
+            json!("vscode"),
+            json!({"subAgent":"compact"}),
+            json!({"subAgent":"memory_consolidation"}),
+        ] {
             v["source"] = source;
             assert!(row(&v).is_none());
         }

@@ -417,6 +417,49 @@ fn local_uri(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(decoded.as_ref()))
 }
 
+// Optional evidence only. Never use history to create a row or choose a cwd.
+// The local 1.6.7 input log also includes slash commands and prompt text.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InputRecord {
+    conversation_id: String,
+    workspace: PathBuf,
+    #[serde(rename = "timestamp")]
+    _timestamp: u64,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+fn input_history(path: &Path) -> HashMap<String, HashSet<PathBuf>> {
+    let mut inputs = HashMap::new();
+    let Ok(data) = read_small(path, 16 << 20) else {
+        return inputs;
+    };
+    for line in data.split(|b| *b == b'\n') {
+        let Ok(input) = serde_json::from_slice::<InputRecord>(line) else {
+            continue;
+        };
+        if input.kind.is_some() || !valid(&input.conversation_id) || !input.workspace.is_absolute() {
+            continue;
+        }
+        inputs.entry(input.conversation_id).or_default().insert(input.workspace);
+    }
+    inputs
+}
+
+// Resolve aliases only for IDs that also have a usable CLI record. A single
+// conflicting workspace makes the evidence inconclusive, in either order.
+fn same_workspace(paths: &HashSet<PathBuf>, cwd: &Path) -> bool {
+    if paths.len() == 1 && paths.contains(cwd) {
+        return true;
+    }
+    let Ok(real) = cwd.canonicalize() else { return false };
+    !paths.is_empty()
+        && paths
+            .iter()
+            .all(|p| p == cwd || p.canonicalize().is_ok_and(|other| other == real))
+}
+
 fn antigravity(index: &Index, mut warn: impl FnMut(&str)) -> Result<Vec<Row>> {
     let home = paths::home().join(".gemini/antigravity-cli");
     let cache = home.join("cache/conversation_metadata.json");
@@ -428,6 +471,7 @@ fn antigravity(index: &Index, mut warn: impl FnMut(&str)) -> Result<Vec<Row>> {
     let map = data["conversations"]
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("Missing conversations"))?;
+    let inputs = input_history(&home.join("history.jsonl"));
     let mut rows = vec![];
     let mut incomplete = false;
     for db in history_files(&home.join("conversations"))? {
@@ -484,8 +528,15 @@ fn antigravity(index: &Index, mut warn: impl FnMut(&str)) -> Result<Vec<Row>> {
             .unwrap_or_else(|_| db.metadata().map(|m| mtime(&m)).unwrap_or(0));
         let (kind, evidence) = if info["Headless"] == true {
             (Kind::Batch, "Headless launch")
+        } else if state.is_none()
+            && !index.notes.contains_key(&key)
+            && !index.parents.contains_key(&key)
+            && blocked.is_none()
+            && inputs.get(id).is_some_and(|paths| same_workspace(paths, &cwd))
+        {
+            (Kind::Personal, "CLI input history · inferred")
         } else {
-            (Kind::Unknown, "CLI · no launch record")
+            (Kind::Unknown, "No matching CLI input or launch record")
         };
         rows.push(Row {
             key,
@@ -550,8 +601,11 @@ fn claude_window(mut f: File, p: &Path, id: &str, window: u64) -> Option<Row> {
         .take(if meta.len() > window { 2 } else { 1 })
     {
         buf.clear();
-        f.seek(SeekFrom::Start(start)).ok()?;
-        (&mut f).take(window).read_to_end(&mut buf).ok()?;
+        // Include the preceding byte so a complete record starting exactly
+        // at the tail boundary survives the partial-line skip.
+        let prefix = u64::from(start != 0);
+        f.seek(SeekFrom::Start(start - prefix)).ok()?;
+        (&mut f).take(window + prefix).read_to_end(&mut buf).ok()?;
         for line in buf.split(|b| *b == b'\n').skip(usize::from(start != 0)) {
             let Ok(v) = serde_json::from_slice::<Envelope>(line) else {
                 continue;
@@ -569,14 +623,14 @@ fn claude_window(mut f: File, p: &Path, id: &str, window: u64) -> Option<Row> {
                 entry.get_or_insert(v.entrypoint);
             }
             if v.tag == "custom-title" {
-                title = v.custom_title
+                title = v.custom_title.trim().to_owned()
             }
             if v.tag == "ai-title" {
-                auto = v.ai_title
+                auto = v.ai_title.trim().to_owned()
             }
         }
     }
-    if cwd.is_none() && window < 512 * 1024 && meta.len() > window {
+    if (cwd.is_none() || entry.is_none()) && window < 512 * 1024 && meta.len() > window {
         return claude_window(f, p, id, 512 * 1024);
     }
     let (kind, reason) = match entry.as_deref() {
@@ -759,6 +813,52 @@ mod tests {
     }
 
     #[test]
+    fn input_history_ignores_commands_bad_rows_and_conflicting_workspaces() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("history.jsonl");
+        assert!(input_history(&path).is_empty());
+        let mut input = json!({"conversationId":ID,"workspace":"/repo","timestamp":1,"display":"private"});
+        let line = input.to_string();
+        input["type"] = json!("slash_command");
+        fs::write(&path, format!("{input}\n{{\n")).unwrap();
+        assert!(input_history(&path).is_empty());
+        fs::write(&path, format!("{line}\n{line}\n{{")).unwrap();
+        assert!(same_workspace(&input_history(&path)[ID], Path::new("/repo")));
+        let other = line.replace("/repo", "/other");
+        fs::write(&path, format!("{line}\n{other}\n{line}")).unwrap();
+        assert!(!same_workspace(&input_history(&path)[ID], Path::new("/repo")));
+        let alias = tmp.path().join("dir");
+        let real = tmp.path().canonicalize().unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let paths = HashSet::from([alias.clone(), real.clone()]);
+        assert!(same_workspace(&paths, &real));
+        assert!(same_workspace(&paths, &alias));
+        let link = tmp.path().join("alias");
+        std::os::unix::fs::symlink(path, &link).unwrap();
+        assert!(input_history(&link).is_empty());
+    }
+
+    #[test]
+    fn claude_reads_a_full_record_at_the_tail_boundary_and_recovers_a_buried_entrypoint() {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        let cwd = json!({"sessionId":ID,"cwd":"/repo"});
+        let cli = json!({"sessionId":ID,"entrypoint":"cli"});
+        let title = json!({"sessionId":ID,"type":"custom-title","customTitle":"Changed"}).to_string();
+        let pad = "x".repeat(2048);
+        fs::write(f.path(), format!("{cwd}\n{pad}\n{cli}\n{pad}\n{title}")).unwrap();
+        let r = claude_window(f.reopen().unwrap(), f.path(), ID, title.len() as u64).unwrap();
+        assert_eq!(r.kind, Kind::Personal);
+        assert_eq!(r.title, "Changed");
+        let tail = format!("{title}\n{}", "x".repeat(256 - title.len() - 1));
+        fs::write(f.path(), format!("{cwd}\n{cli}\n{pad}\n{tail}")).unwrap();
+        let r = claude_window(f.reopen().unwrap(), f.path(), ID, 256).unwrap();
+        assert_eq!(r.title, "Changed");
+        fs::write(f.path(), cwd.to_string()).unwrap();
+        let r = claude_row(f.path(), ID).unwrap();
+        assert_eq!(r.kind, Kind::Unknown);
+    }
+
+    #[test]
     fn claude_uses_bound_metadata_and_never_uses_a_prompt_as_title() {
         let f = tempfile::NamedTempFile::new().unwrap();
         let entry = json!({"sessionId":ID,"cwd":"/","entrypoint":"sdk-cli","message":"private"});
@@ -769,6 +869,9 @@ mod tests {
         let r = claude_row(f.path(), ID).unwrap();
         assert_eq!(r.title, "Manual");
         assert_eq!(r.kind, Kind::Batch);
+        let blank = json!({"sessionId":ID,"type":"custom-title","customTitle":"   "});
+        fs::write(f.path(), format!("{entry}\n{auto}\n{blank}\n")).unwrap();
+        assert_eq!(claude_row(f.path(), ID).unwrap().title, "Auto");
         fs::write(
             f.path(),
             format!("{entry}\n{}\n", json!({"sessionId":ID,"isSidechain":true})),
