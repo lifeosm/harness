@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2027-01-01T15:54:59Z
-updatedAt: 2027-01-01T15:55:00Z
-lastEditedAt: null
-closedAt: null
+updatedAt: 2027-01-01T16:07:59Z
+lastEditedAt: 2027-01-01T16:07:59Z
+closedAt: 2027-01-01T16:07:05Z
 ---
 
 # cli: explain why harness omits --yolo on intermittent agy launches
@@ -42,9 +42,9 @@ Tell the caller which check failed and allow a slow local CLI to start with the 
 
 ## Acceptance criteria
 
-- [ ] Distinguish a timeout, a failed command, unrecognized help, missing isolation support and ambiguous arguments without printing prompts.
-- [ ] Cover slow and successful launches, including the exact invocation above.
-- [ ] Keep an unverified launch bounded and forward neither an added permission bypass nor a tracking token. Preserve the agent exit status.
+- [x] Distinguish a timeout, a failed command, unrecognized help, missing isolation support and ambiguous arguments without printing prompts.
+- [x] Cover slow and successful launches, including the exact invocation above.
+- [x] Keep an unverified launch bounded and forward neither an added permission bypass nor a tracking token. Preserve the agent exit status.
 
 ## Out of scope
 
