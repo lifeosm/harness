@@ -18,6 +18,21 @@ prompts come next. The CLI lives in `src/` (Rust); the site lives in `docs/`.
 - AgentOS is a sibling project in early design. Mention it as such, without
   inventing its features.
 
+## Issues
+
+- Draft new issues in `.github/issues/` with `number: null`. Publish with
+  maintainer approval. Keep private machine details out of public files.
+- Read the issue and comments before editing. Use the frontmatter `number`
+  for GitHub (HRNS-31 is #36). Sync the local mirror after each update.
+- Keep the problem, example, scope and acceptance criteria in the body.
+  Update terminology and examples without losing the original intent or cases.
+- Put findings, decisions, verification and release outcomes in comments.
+  GitHub dates them. Preserve the proposal on closure. If superseded,
+  explain why and link the successor in the closing comment.
+- Check off only verified criteria. In [self-control](.github/self-control.md),
+  link each deferred check to its issue and give the trigger, evidence and
+  action on failure. Check Git history before restoring a removed item.
+
 ## The CLI
 
 - `cargo test` runs the unit tests; `cargo clippy --all-targets` must be clean.
