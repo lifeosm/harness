@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: NOT_PLANNED
 duplicateOf: null
 createdAt: 2026-12-03T11:05:50Z
-updatedAt: 2026-12-03T19:17:49Z
-lastEditedAt: 2026-12-03T19:17:49Z
-closedAt: null
+updatedAt: 2027-01-02T13:31:50Z
+lastEditedAt: 2027-01-02T13:31:50Z
+closedAt: 2027-01-02T12:25:07Z
 ---
 
 # with: show the verdict in the resume pickers of the agents
@@ -69,3 +69,12 @@ A sketch from the research of 2026-12-03 on Claude Code 2.1.334 and Agent SDK 0.
 ## Out of scope
 
 Any other write to Claude Code transcripts; renaming Claude sessions; renaming sessions not recorded by harness; any change to `harness/session@1`.
+
+<!-- 2027-01-02T13:31Z https://github.com/lifeosm/harness/issues/28#issuecomment-8307977147
+Closed as superseded by #46. The original proposal covered two ways to show verdicts in the agents’ own session lists.
+
+- [v0.2.3](https://github.com/lifeosm/harness/releases/tag/v0.2.3) added Claude verdict tags. [v0.4.0](https://github.com/lifeosm/harness/releases/tag/v0.4.0) retired tag writes, the `harness tag` command and the card shortcut. Existing tags stay in place.
+- The proposed Codex thread name prefix never shipped.
+
+`harness resume` now reads verdicts from Logbook notes across all three agents. You can filter by verdict while keeping native titles and transcripts intact. See #46 and #47 for the browser and launch checks.
+-->

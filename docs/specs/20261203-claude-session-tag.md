@@ -6,6 +6,8 @@ model: claude-opus-5.5-high
 
 # with: the verdict as the session tag of Claude Code
 
+> Historical design for [[HRNS-28]]. [v0.4.0](../changelog/v0.4.0.md) retired tag writes and introduced the session browser ([[HRNS-34]]). Today harness reads verdicts from notes and leaves transcripts and native titles untouched.
+
 The resume picker of Claude Code lists sessions by title and time; the verdict harness asked for is in the Logbook only. This document records, as of 2026-12-03, how Claude Code stores and shows a session tag, what its issue tracker says of tags, and the rules by which harness sets the tag of a Claude session to its verdict after the card. It changes one rule of harness: harness may append one metadata record, the session tag, to a transcript. It is the first layer of [[HRNS-28]]; the second, the verdict in the name of a Codex thread, has a spec of its own.
 
 ## Context and problem

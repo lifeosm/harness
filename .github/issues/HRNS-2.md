@@ -16,8 +16,8 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-28T17:22:53Z
-updatedAt: 2026-11-29T12:58:02Z
-lastEditedAt: 2026-11-29T12:57:34Z
+updatedAt: 2027-01-02T13:32:09Z
+lastEditedAt: 2027-01-02T13:32:09Z
 closedAt: 2026-11-29T12:58:02Z
 ---
 
@@ -36,7 +36,7 @@ completed  success  ci  main  push
 
 ## Acceptance criteria
 
-- [x] `ci.yml` runs on every push and pull request to `main` that touches the CLI (`src/**`, `Cargo.toml`, `Cargo.lock`, `rustfmt.toml`, `ci.yml`), and on dispatch: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, on a macOS runner; a newer push to the same ref cancels the run in progress. (Amended on 2026-11-29 to what shipped.)
+- [x] `ci.yml` runs on every push and pull request to `main` that touches the CLI (`src/**`, `Cargo.toml`, `Cargo.lock`, `rustfmt.toml`, `ci.yml`), and on dispatch: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, on a macOS runner; a newer push to the same ref cancels the run in progress.
 - [x] Every external action is pinned by SHA with its tag in a comment, and `node --test .github/scripts/*.test.mjs` checks it.
 - [x] The Pages checks keep running as they do now.
 

@@ -16,8 +16,8 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2027-01-01T17:20:44Z
-updatedAt: 2027-01-01T18:52:47Z
-lastEditedAt: 2027-01-01T18:48:06Z
+updatedAt: 2027-01-02T13:34:05Z
+lastEditedAt: 2027-01-02T13:34:05Z
 closedAt: 2027-01-01T18:52:47Z
 ---
 
@@ -54,12 +54,14 @@ Use `harness resume with codex` to start with the Codex filter. Switch agents in
 - [x] Retire Claude verdict tags, including the tag command and card option. Existing configs still load. Leave old tags and transcripts untouched. Cover the picker, adapters and launch with isolated tests.
 - [x] Document the two command families, session matching and limits, error recovery and common workflows. Show a representative terminal screen with fictional data in the README and on the site.
 
-## Verification
+## Out of scope
+
+Deleting or archiving conversations in the agents themselves, importing remote sessions, changing transcript titles and rewriting existing notes. See [[HRNS-28]] for the earlier approach to displaying verdicts.
+
+<!-- 2027-01-02T13:33Z https://github.com/lifeosm/harness/issues/46#issuecomment-8308016073
+Verification for [v0.4.0](https://github.com/lifeosm/harness/releases/tag/v0.4.0)
 
 - The isolated CLI tests check malformed commands without echoing the arguments, lazy source selection, switching after a failure, archive persistence, exact IDs and working directories, active sessions, signal handling and child exit codes.
 - The browser tests render the [guide](https://harness.octolab.org/resume/) examples at two widths. Checked all four examples in Chromium at 320, 390, 700 and 1200 pixels.
 - Browsed local history from a project subdirectory, verified personal and delegated results, opened details and actions and exited with terminal settings restored. The launcher tests use isolated histories.
-
-## Out of scope
-
-Deleting or archiving conversations in the agents themselves, importing remote sessions, changing transcript titles and rewriting existing notes. See [[HRNS-28]] for the earlier approach to displaying verdicts.
+-->

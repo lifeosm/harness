@@ -16,8 +16,8 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-28T17:23:01Z
-updatedAt: 2026-12-03T11:17:20Z
-lastEditedAt: 2026-12-03T11:10:50Z
+updatedAt: 2027-01-02T13:32:14Z
+lastEditedAt: 2027-01-02T13:32:14Z
 closedAt: 2026-12-03T11:16:54Z
 ---
 
@@ -36,8 +36,8 @@ $ gh release view v0.1.0 --json name,assets -q '.name, .assets[].name'
 
 ## Acceptance criteria
 
-- [x] The release commit `chore(release): prepare v0.1.0` adds the note and updates the site, README and AGENTS.md with the Releasing section; the version was already 0.1.0 from the feature commit. (Amended on 2026-11-29 to what shipped.)
-- [x] After the push: `cd` is green, the release has both archives and `checksums.txt`, the tap commit is signed by the App, `brew install octolab/tap/harness` works on this Mac and the hooks point to it. (Amended on 2026-11-29: in v0.1.0 the hooks pointed to the versioned Cellar path; v0.1.1 points them to `/opt/homebrew/bin/harness`, and v0.2.0 was checked so.)
+- [x] The release commit `chore(release): prepare v0.1.0` adds the note and updates the site, README and AGENTS.md with the Releasing section.
+- [x] After the push: `cd` is green, the release has both archives and `checksums.txt`, the tap commit is signed by the App, `brew install octolab/tap/harness` works on this Mac and the hooks point to it.
 
 ## Out of scope
 
@@ -45,4 +45,8 @@ Iteration 2: causes, the review of rules, the success rate.
 
 <!-- 2026-11-29T13:00Z https://github.com/lifeosm/harness/issues/4#issuecomment-7256177105
 Shipped in v0.1.0: https://github.com/lifeosm/harness/releases/tag/v0.1.0
+-->
+
+<!-- 2027-01-02T13:32Z https://github.com/lifeosm/harness/issues/4#issuecomment-8307984891
+The feature commit already set the version to 0.1.0. The release commit added the release note and updated the documentation. The v0.1.0 hooks pointed to a versioned Cellar path. v0.1.1 switched to `/opt/homebrew/bin/harness`, and the v0.2.0 installation check confirmed that path.
 -->

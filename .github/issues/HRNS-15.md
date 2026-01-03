@@ -16,8 +16,8 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T08:41:41Z
-updatedAt: 2026-11-29T12:58:44Z
-lastEditedAt: 2026-11-29T12:57:29Z
+updatedAt: 2027-01-02T13:32:59Z
+lastEditedAt: 2027-01-02T13:32:59Z
 closedAt: 2026-11-29T12:58:44Z
 ---
 
@@ -55,7 +55,7 @@ $ harness with claude …                           # project: "@Development://h
 ## Acceptance criteria
 
 - [x] `[[projects]]` rules match a directory by a path pattern with named segments in the maintainer's template syntax (`{{.Owner}}`, `{{.Repo}}`, any `{{.Name}}`), each segment one path component; the alias is the same template filled with the captures.
-- [x] A directory inside a matched project gets the project's alias. The deepest match wins (an alias counts the components of its directory, a rule those of its pattern), so `"~/Development" = "@Development"` names the folders and a rule names the checkouts under it; at the same depth an explicit `[aliases]` entry wins over a rule; among rules the most specific match wins (the most literal components), and a tie is resolved by the order in the file. (Amended on 2026-11-29 in the review of v0.2.0: "explicit aliases win over rules" read literally contradicted the PoC.)
+- [x] A directory inside a matched project gets the project's alias. The deepest match wins (an alias counts the components of its directory, a rule those of its pattern), so `"~/Development" = "@Development"` names the folders and a rule names the checkouts under it; at the same depth an explicit `[aliases]` entry wins over a rule; among rules the most specific match wins (the most literal components), and a tie is resolved by the order in the file.
 - [x] Matching respects path boundaries (`~/Development2` does not match `~/Development`) and works through symlinks as today.
 - [x] Moving a repository to another owner or visibility keeps its alias without a config change.
 - [x] Two checkouts that would get the same alias are reported by `harness init` and by a `harness config check` with the paths, so the human adds an explicit alias; harness does not pick one silently.
@@ -70,4 +70,8 @@ Rewriting `project` in existing notes; reading repository identities from GitHub
 Shipped in v0.2.0: https://github.com/lifeosm/harness/releases/tag/v0.2.0
 
 The order in the file, the last tie-break between rules, has no test yet; it gets one in v0.2.1.
+-->
+
+<!-- 2027-01-02T13:32Z https://github.com/lifeosm/harness/issues/15#issuecomment-8307998628
+The v0.2.0 review clarified how aliases and rules interact. The original wording gave explicit aliases unconditional priority, which contradicted the example. The deepest match wins. An explicit alias breaks a tie at the same depth.
 -->

@@ -16,8 +16,8 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2027-01-02T10:52:21Z
-updatedAt: 2027-01-02T11:18:27Z
-lastEditedAt: 2027-01-02T11:15:10Z
+updatedAt: 2027-01-02T13:34:08Z
+lastEditedAt: 2027-01-02T13:34:08Z
 closedAt: 2027-01-02T11:18:26Z
 ---
 
@@ -46,12 +46,14 @@ Open a project with interactive Antigravity sessions from before harness tracked
 - [x] Check Codex and Claude Code against their native records. Cover personal, delegated, batch and uncertain origins where supported. Keep IDs, projects, titles and verdicts consistent across filtering and selection.
 - [x] Exercise all three catalogs with isolated tests and verify the terminal experience with and without `--yolo`. Update the CLI guide and site.
 
-## Verification
+## Out of scope
+
+Rewriting agent history, generating missing notes, guessing from titles or session length, and running a background indexer.
+
+<!-- 2027-01-02T13:34Z https://github.com/lifeosm/harness/issues/47#issuecomment-8308019157
+Verification for [v0.4.1](https://github.com/lifeosm/harness/releases/tag/v0.4.1)
 
 - In a project subdirectory, the browser showed five personal Antigravity sessions and ten after Tab, eight Codex sessions and twelve after Tab, and five Claude Code sessions in both views. Counts agreed with and without `--yolo`. Searching for a hidden session and pressing Tab preserved the query at 38 columns.
 - A Codex child selected the same parent ID that the account index reported. Archive and restore used isolated harness preferences. The terminal settings survived exit.
 - Rust tests covered missing and conflicting records, workspace aliases, linked tasks, manual overrides, source errors, title boundaries and the basic terminal. The five guide examples worked at four widths in Chromium.
-
-## Out of scope
-
-Rewriting agent history, generating missing notes, guessing from titles or session length, and running a background indexer.
+-->

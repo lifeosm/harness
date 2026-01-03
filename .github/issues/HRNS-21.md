@@ -16,8 +16,8 @@ state: CLOSED
 stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-11-29T15:27:29Z
-updatedAt: 2026-11-30T12:20:20Z
-lastEditedAt: 2026-11-30T12:19:44Z
+updatedAt: 2027-01-02T13:33:51Z
+lastEditedAt: 2027-01-02T13:33:50Z
 closedAt: 2026-11-30T12:20:20Z
 ---
 
@@ -54,7 +54,7 @@ A launch that ends with no session linked, while the agent's hooks are not as `h
 
 ## Acceptance criteria
 
-- [x] The first step settles, against the source of the Codex version tested, whether harness can tell that Codex has not trusted a hook; the answer and the version are written into this issue. If it cannot, the line for Codex names `/hooks`. Settled on 2026-11-30 against codex-cli 0.172.0 (`rust-v0.172.0`): Codex keeps `trusted_hash` and `enabled` per handler in `[hooks.state."<file>:<event>:<group>:<handler>"]` of `$CODEX_HOME/config.toml`, the hash over its own normalization of the handler. harness can tell a hook never trusted or turned off, and names `/hooks` then; it cannot tell a trusted hash that no longer matches a changed hook, which `harness hooks install` already names. Codex runs `SessionStart` with the first turn, so a Codex launch that ends before a turn links nothing and says nothing ([spec](../../docs/specs/20261130-codex-shared-server.md)).
+- [x] The first step settles, against the source of the Codex version tested, whether harness can tell that Codex has not trusted a hook; the answer and the version are written into this issue. If it cannot, the line for Codex names `/hooks`.
 - [x] After a launch with no session linked to it, the line says so ("no session linked to this launch") and names the agent and the cause, in this order: turned off by `HARNESS=off|0|false`; run by the shared Codex server (`[codex] shared_server = true` for the forms [[HRNS-24]] calls interactive, or `--remote`, which `codex exec` also honors); hooks of that agent missing or out of date (`harness hooks install`); not trusted in Codex (`/hooks`), as far as the first step allows.
 - [x] A launch that linked a session never prints the line, whatever the state of the hooks; a stale hook that still runs is for `harness hooks status`. The check runs after the launch is unlocked and does not stop pending summaries from being handled.
 - [x] A launch whose agent exits before any session starts (`harness with claude --version`) prints nothing when the hooks are installed.
@@ -64,3 +64,7 @@ A launch that ends with no session linked, while the agent's hooks are not as `h
 ## Out of scope
 
 Installing the hooks from `with` (it would write the agent's settings without asking); recording a lost session after the fact; changing `harness hooks status`.
+
+<!-- 2027-01-02T13:33Z https://github.com/lifeosm/harness/issues/21#issuecomment-8308013932
+Settled on 2026-11-30 against codex-cli 0.172.0 (`rust-v0.172.0`): Codex keeps `trusted_hash` and `enabled` per handler in `[hooks.state."<file>:<event>:<group>:<handler>"]` of `$CODEX_HOME/config.toml`, the hash over its own normalization of the handler. harness can tell a hook never trusted or turned off, and names `/hooks` then; it cannot tell a trusted hash that no longer matches a changed hook, which `harness hooks install` already names. Codex runs `SessionStart` with the first turn, so a Codex launch that ends before a turn links nothing and says nothing ([spec](https://github.com/lifeosm/harness/blob/main/docs/specs/20261130-codex-shared-server.md)).
+-->
