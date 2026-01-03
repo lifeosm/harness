@@ -12,13 +12,13 @@ assignees:
 milestone: null
 parent: null
 issueFields: {}
-state: OPEN
-stateReason: null
+state: CLOSED
+stateReason: COMPLETED
 duplicateOf: null
 createdAt: 2026-12-30T06:44:24Z
-updatedAt: 2026-12-30T06:45:20Z
+updatedAt: 2026-12-31T14:39:39Z
 lastEditedAt: 2026-12-30T06:45:20Z
-closedAt: null
+closedAt: 2026-12-31T14:39:39Z
 ---
 
 # agents: time to declaude — give Antigravity CLI full harness support
