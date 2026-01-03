@@ -35,6 +35,8 @@ harness with agy        # or harness with codex
 
 `harness with agy` runs a local session with `--no-server` so its hooks see only that launch’s token. Local print mode works too. An explicit `--server` keeps the shared server and opts out of launch tracking. Remote, hub and unrecognized commands receive no token or extra permissions. Agent management commands such as `agy server start` run as given.
 
+If you see `--yolo left out`, the warning explains which check failed. harness waits up to three seconds for `agy --help`. If it times out, try `agy --help` directly, then repeat the launch. An unverified launch keeps your original arguments and receives no tracking token.
+
 The [global hook file](https://antigravity.google/docs/hooks/?tab=cli) at `~/.gemini/config/hooks.json` holds a named `harness` definition. Its `SessionStart` and `PreInvocation` handlers identify new and resumed conversations. A completed `Stop` writes `agy-<id>.md`. A subagent joins its root’s threads. An interrupted first turn leaves no empty note. Reinstalling preserves an explicit `"enabled": false`. Check the definition with `harness hooks status`.
 
 Only CLI logs matching the conversation ID under `~/.gemini/antigravity-cli/brain/` qualify. The summary reader takes explicit user requests and completed model replies. It skips hidden thinking, tool records and settings. If the log is missing, restore it at the recorded path before retrying `harness summarize agy-<id>`. The CLI hook supplies the model but no version, so `cli` can be null. Rule hashes cover candidate workspace and global [rule files](https://antigravity.google/docs/rules/?tab=cli), without deciding which triggers fired.

@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 /// Codex: skip approvals and the sandbox. `--yolo` is its hidden alias.
@@ -130,46 +131,60 @@ impl Help {
 }
 
 /// One bounded help probe. Antigravity writes its help to stderr.
-pub fn probe(bin: &str) -> Option<Help> {
-    let (mut out, writer) = std::io::pipe().ok()?;
+pub fn probe(bin: &str) -> Result<Help, &'static str> {
+    // Allow a cold agy startup without changing the Codex launch budget.
+    let (limit, timeout) = if bin == "agy" {
+        (Duration::from_secs(3), "`agy --help` timed out after 3s")
+    } else {
+        (PROBE, "`codex --help` timed out after 1s")
+    };
+    let io_error = "could not read CLI help";
+    let (mut out, writer) = std::io::pipe().map_err(|_| io_error)?;
     let mut child = Command::new(bin)
         .arg("--help")
         .stdin(Stdio::null())
         .env_remove("HARNESS_TOKEN")
         .stderr(if bin == "agy" {
-            writer.try_clone().ok()?.into()
+            writer.try_clone().map_err(|_| io_error)?.into()
         } else {
             Stdio::null()
         })
         .stdout(writer)
         .spawn()
-        .ok()?;
+        .map_err(|_| "could not start the CLI for --help")?;
     // One bound for the exit and the output: a wrapper that leaves a child
     // holding the pipe must not hold the launch.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut s = String::new();
-        let _ = (&mut out).take(1 << 20).read_to_string(&mut s);
-        let _ = tx.send(s);
+        let result = (&mut out).take(1 << 20).read_to_string(&mut s);
+        let _ = tx.send(result.map(|_| s));
     });
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(s)) if s.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if start.elapsed() > PROBE => {
+            Ok(Some(_)) => return Err("the --help command exited unsuccessfully"),
+            Err(_) => return Err("could not wait for CLI --help"),
+            Ok(None) if start.elapsed() >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Err(timeout);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
         }
     }
-    let text = rx.recv_timeout(PROBE.saturating_sub(start.elapsed())).ok()?;
+    let text = rx
+        .recv_timeout(limit.saturating_sub(start.elapsed()))
+        .map_err(|err| match err {
+            RecvTimeoutError::Timeout => timeout,
+            RecvTimeoutError::Disconnected => io_error,
+        })?
+        .map_err(|_| io_error)?;
     if bin == "agy" {
-        agy_help(&text)
+        agy_help(&text).ok_or("unrecognized `agy --help` output")
     } else {
-        Help::parse(&text)
+        Help::parse(&text).ok_or("unrecognized `codex --help` output")
     }
 }
 
@@ -231,7 +246,12 @@ fn agy_help(text: &str) -> Option<Help> {
     Some(help)
 }
 
-fn agy_plan(args: &[String], yolo: bool, help: Option<Help>) -> Plan {
+fn agy_plan(args: &[String], yolo: bool, probe: Result<Help, &'static str>) -> Plan {
+    const NO_SERVER_MISSING: &str = "`agy --help` does not list --no-server";
+    let (help, reason) = match probe {
+        Ok(help) => (Some(help), "unrecognized or incomplete agy arguments"),
+        Err(reason) => (None, reason),
+    };
     let mut plan = Plan {
         args: args.to_vec(),
         kept: None,
@@ -270,19 +290,20 @@ fn agy_plan(args: &[String], yolo: bool, help: Option<Help>) -> Plan {
         match help.as_ref().and_then(|h| h.options.get(name)) {
             Some(Arity::One) => {
                 if value.is_none() && words.next().is_none() {
-                    return plan.unlinked(yolo);
+                    return plan.unlinked(yolo, reason);
                 }
                 continue;
             }
             Some(Arity::Flag) => {}
-            _ => return plan.unlinked(yolo),
+            None if name == "--no-server" && help.is_some() => return plan.unlinked(yolo, NO_SERVER_MISSING),
+            _ => return plan.unlinked(yolo, reason),
         }
         // agy uses Go's strconv.ParseBool. A false --no-server must
         // never be mistaken for permission to pass the token.
         let on = match value {
             None | Some("1" | "t" | "T" | "true" | "TRUE" | "True") => true,
             Some("0" | "f" | "F" | "false" | "FALSE" | "False") => false,
-            _ => return plan.unlinked(yolo),
+            _ => return plan.unlinked(yolo, reason),
         };
         match name {
             "--server" if on => {
@@ -307,10 +328,12 @@ fn agy_plan(args: &[String], yolo: bool, help: Option<Help>) -> Plan {
         plan.yolo_left_out = yolo.then_some("harness could not isolate this session");
         return plan;
     }
-    let Some(help) = help else { return plan.unlinked(yolo) };
+    let Some(help) = help else {
+        return plan.unlinked(yolo, reason);
+    };
     if !embedded {
         if !help.options.contains_key("--no-server") {
-            return plan.unlinked(yolo);
+            return plan.unlinked(yolo, NO_SERVER_MISSING);
         }
         plan.args.insert(0, "--no-server".into());
     }
@@ -547,11 +570,9 @@ pub struct Plan {
 }
 
 impl Plan {
-    fn unlinked(mut self, yolo: bool) -> Self {
-        self.kept = Some(Kept::Agy(
-            "could not confirm a local session from `agy --help` and the arguments; no launch token forwarded",
-        ));
-        self.yolo_left_out = yolo.then_some("could not confirm a local Antigravity session");
+    fn unlinked(mut self, yolo: bool, reason: &'static str) -> Self {
+        self.kept = Some(Kept::Agy(reason));
+        self.yolo_left_out = yolo.then_some(reason);
         self
     }
 }
@@ -562,7 +583,7 @@ pub fn plan(
     args: &[String],
     yolo: bool,
     shared_server: bool,
-    help: impl FnOnce() -> Option<Help>,
+    help: impl FnOnce() -> Result<Help, &'static str>,
 ) -> Plan {
     let before = before_dashes(args);
     let has = |names: &[&str]| before.iter().any(|a| names.contains(&a.as_str()));
@@ -584,7 +605,7 @@ pub fn plan(
         };
     }
     let remote = before.iter().any(|a| a == "--remote" || a.starts_with("--remote="));
-    let help = help();
+    let help = help().ok();
     let form = help.as_ref().map(|h| codex_form(args, h));
     let informational = form == Some(Form::Informational) || informational(args, &["-h", "--help", "-V", "--version"]);
     // The TUI, or what harness cannot tell from it.
@@ -663,8 +684,8 @@ mod tests {
 
     const HELP: &str = include_str!("../tests/fixtures/codex-0.172.0-help.txt");
 
-    fn help() -> Option<Help> {
-        Help::parse(HELP)
+    fn help() -> Result<Help, &'static str> {
+        Help::parse(HELP).ok_or("invalid fixture")
     }
 
     fn v(s: &str) -> Vec<String> {
@@ -780,10 +801,12 @@ mod tests {
     #[test]
     fn a_help_without_the_flag_or_none_adds_nothing_and_says_so() {
         let old = HELP.replace("--no-daemon", "--something-else");
-        let p = plan("codex", &v("resume 01a2"), false, false, || Help::parse(&old));
+        let p = plan("codex", &v("resume 01a2"), false, false, || {
+            Help::parse(&old).ok_or("invalid fixture")
+        });
         assert_eq!(p.args, v("resume 01a2"));
         assert_eq!(p.kept, Some(Kept::Unknown("this Codex has no `--no-daemon`")));
-        let p = plan("codex", &[], false, false, || None);
+        let p = plan("codex", &[], false, false, || Err("no help"));
         assert!(p.args.is_empty());
         assert_eq!(p.kept, Some(Kept::Unknown("harness could not read `codex --help`")));
         let p = plan("codex", &v("--brand-new-flag"), false, false, help);
@@ -791,11 +814,14 @@ mod tests {
         let p = plan("codex", &v("--brand-new-flag --oss"), false, false, help);
         assert_eq!(p.kept, None, "--oss keeps it off the server anyway");
         assert_eq!(
-            plan("codex", &v("exec x"), false, false, || None).kept,
+            plan("codex", &v("exec x"), false, false, || Err("no help")).kept,
             Some(Kept::Unknown("harness could not read `codex --help`"))
         );
         assert_eq!(plan("codex", &v("exec x"), false, false, help).kept, None, "not a TUI");
-        assert_eq!(plan("codex", &v("--version"), false, false, || None).kept, None);
+        assert_eq!(
+            plan("codex", &v("--version"), false, false, || Err("no help")).kept,
+            None
+        );
     }
 
     #[test]
@@ -919,7 +945,9 @@ mod tests {
                 Some("harness could not tell which Codex command this is")
             );
         }
-        let p = plan("codex", &v("queue --thread t --message m"), true, false, || None);
+        let p = plan("codex", &v("queue --thread t --message m"), true, false, || {
+            Err("no help")
+        });
         assert_eq!(p.args, v("queue --thread t --message m"), "no help, no flag");
         for remote in [
             "exec --remote unix:// fix",
@@ -961,21 +989,21 @@ mod tests {
         });
         assert_eq!(p.args, [SKIP_PERMISSIONS, "--resume", "1f2e"]);
         let a = v("--dangerously-skip-permissions -c");
-        assert_eq!(plan("claude", &a, true, false, || None).args, a);
-        assert_eq!(plan("claude", &a, false, false, || None).args, a);
+        assert_eq!(plan("claude", &a, true, false, || Err("no help")).args, a);
+        assert_eq!(plan("claude", &a, false, false, || Err("no help")).args, a);
         assert_eq!(
-            plan("claude", &v("-- x"), true, false, || None).args,
+            plan("claude", &v("-- x"), true, false, || Err("no help")).args,
             [SKIP_PERMISSIONS, "--", "x"]
         );
     }
 
     #[test]
     fn help_and_version_expect_no_session() {
-        assert!(plan("claude", &v("--version"), false, false, || None).informational);
-        assert!(plan("claude", &v("-v"), false, false, || None).informational);
-        assert!(!plan("claude", &v("-- -v"), false, false, || None).informational);
+        assert!(plan("claude", &v("--version"), false, false, || Err("no help")).informational);
+        assert!(plan("claude", &v("-v"), false, false, || Err("no help")).informational);
+        assert!(!plan("claude", &v("-- -v"), false, false, || Err("no help")).informational);
         assert!(plan("codex", &v("--help"), false, false, help).informational);
-        assert!(plan("codex", &v("-V"), false, false, || None).informational);
+        assert!(plan("codex", &v("-V"), false, false, || Err("no help")).informational);
         assert!(!plan("codex", &[], false, false, help).informational);
     }
 
@@ -996,15 +1024,15 @@ mod tests {
         // retried, and a lasting failure still fails here.
         let probe_written = |p: &std::path::Path| {
             (0..20).find_map(|_| {
-                probe(p.to_str().unwrap()).or_else(|| {
+                probe(p.to_str().unwrap()).ok().or_else(|| {
                     std::thread::sleep(Duration::from_millis(25));
                     None
                 })
             })
         };
         assert!(probe_written(&good).is_some_and(|h| h.has_no_daemon()));
-        assert!(probe(bad.to_str().unwrap()).is_none());
-        assert!(probe(dir.path().join("missing").to_str().unwrap()).is_none());
+        assert!(probe(bad.to_str().unwrap()).is_err());
+        assert!(probe(dir.path().join("missing").to_str().unwrap()).is_err());
         // A wrapper that exits and leaves a child holding the pipe.
         let held = dir.path().join("held");
         std::fs::write(
@@ -1019,8 +1047,11 @@ mod tests {
             std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let start = Instant::now();
-        assert!(probe(held.to_str().unwrap()).is_none());
-        assert!(probe(slow.to_str().unwrap()).is_none());
+        assert!(matches!(
+            probe(held.to_str().unwrap()),
+            Err("`codex --help` timed out after 1s")
+        ));
+        assert!(probe(slow.to_str().unwrap()).is_err());
         assert!(
             start.elapsed() < Duration::from_secs(4),
             "bounded: {:?}",
@@ -1029,7 +1060,7 @@ mod tests {
     }
     #[test]
     fn agy_isolates_only_session_commands_and_keeps_option_values() {
-        let help = || agy_help(include_str!("../tests/fixtures/agy-1.6.5-help.txt"));
+        let help = || agy_help(include_str!("../tests/fixtures/agy-1.6.5-help.txt")).ok_or("invalid fixture");
         let agy = |s: &str, yolo| plan("agy", &v(s), yolo, false, help);
         for a in [
             "",
@@ -1093,9 +1124,15 @@ mod tests {
         }
         assert!(agy("models", true).yolo_left_out.is_some());
         assert!(agy("--help", true).yolo_left_out.is_none());
-        assert!(agy_plan(&[], true, None).args.is_empty());
+        assert_eq!(agy_plan(&[], true, Err("no help")).yolo_left_out, Some("no help"));
+        let mut missing = help().unwrap();
+        missing.options.remove("--no-server");
+        assert_eq!(
+            agy_plan(&v("--no-server"), true, Ok(missing)).yolo_left_out,
+            Some("`agy --help` does not list --no-server")
+        );
         let mut old = help().unwrap();
         old.options.remove(SKIP_PERMISSIONS);
-        assert_eq!(agy_plan(&[], true, Some(old)).args, ["--no-server"]);
+        assert_eq!(agy_plan(&[], true, Ok(old)).args, ["--no-server"]);
     }
 }

@@ -206,3 +206,85 @@ exit 17"#,
         }
     }
 }
+
+#[test]
+fn agy_yolo_explains_failed_checks_and_accepts_slow_help() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    fs::write(home.join("help"), include_str!("fixtures/agy-1.6.5-help.txt")).unwrap();
+    agent(
+        home,
+        "agy",
+        r#"
+if [ "${1-}" = --help ]; then
+  case "$MODE" in
+    timeout) exec sleep 30 ;;
+    failed) exit 42 ;;
+    malformed) echo secret >&2; exit 0 ;;
+    missing) grep -v -- '--no-server' help >&2; exit 0 ;;
+    slow) sleep 1.2 ;;
+  esac
+  cat help >&2
+  exit 0
+fi
+echo "${HARNESS_TOKEN:+linked}|$*"
+exit 17
+"#,
+    );
+    for (mode, reason) in [
+        ("fast", ""),
+        ("slow", ""),
+        ("failed", "exited unsuccessfully"),
+        ("malformed", "unrecognized `agy --help`"),
+        ("missing", "does not list --no-server"),
+        ("argument", "unrecognized or incomplete agy arguments"),
+        ("timeout", "timed out after 3s"),
+    ] {
+        let mut cmd = harness(home);
+        cmd.env("MODE", mode)
+            .env("HARNESS_TOKEN", "outer")
+            .args(["with", "--yolo", "agy"]);
+        if mode == "argument" {
+            cmd.arg("secret");
+        }
+        let start = std::time::Instant::now();
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(17), "{mode}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(!err.contains("secret"));
+        if reason.is_empty() {
+            assert!(!err.contains("--yolo left out"), "{err}");
+            assert_eq!(out.stdout, b"linked|--dangerously-skip-permissions --no-server\n");
+        } else {
+            let mut lines = err.lines();
+            let warning = lines.next().unwrap();
+            assert!(
+                warning.starts_with("harness: --yolo left out: ") && warning.contains(reason),
+                "{mode}: {err}"
+            );
+            let receipt = lines.next().unwrap();
+            assert!(
+                receipt.contains("no launch token forwarded") && receipt.contains(reason),
+                "{mode}: {err}"
+            );
+            assert_eq!(
+                out.stdout,
+                if mode == "argument" { "|secret\n" } else { "|\n" }.as_bytes()
+            );
+        }
+        if mode == "timeout" {
+            assert!(start.elapsed().as_secs() < 8);
+        }
+    }
+
+    let out = harness(home)
+        .env("MODE", "failed")
+        .args(["with", "agy"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        !err.contains("--yolo") && err.contains("exited unsuccessfully") && err.contains("no launch token forwarded"),
+        "{err}"
+    );
+}

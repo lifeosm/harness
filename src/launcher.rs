@@ -216,7 +216,7 @@ fn no_session_line(agent: &str, why: NoSession) -> String {
         NoSession::Kept(invocation::Kept::Remote) => {
             "with `--remote`, a session Codex started ran on that server, whose hooks do not see the launch".into()
         }
-        NoSession::Kept(invocation::Kept::Agy(why)) => why.into(),
+        NoSession::Kept(invocation::Kept::Agy(why)) => format!("no launch token forwarded ({why})"),
         NoSession::Hooks(init::Check::SwitchedOff) => "the harness definition is disabled in Antigravity hooks.json".into(),
         NoSession::Hooks(init::Check::Stale) => {
             format!("the hooks of {name} are out of date; run `harness hooks install`")
