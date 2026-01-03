@@ -155,6 +155,67 @@ fn browser_layout_and_overlay_snapshots() {
 }
 
 #[test]
+fn tab_count_is_exact_for_the_current_search_scope_and_archive() {
+    let mut p = picker();
+    assert_eq!(p.hidden, [1, 1, 1]);
+    assert!(screen(&p, 80, 16).contains("3 hidden · Tab to show"));
+    assert!(screen(&p, 38, 12).contains("Tab +3"));
+    p.update(Char('/').into(), 4);
+    p.paste("agy");
+    assert!(p.visible.is_empty());
+    assert_eq!(p.hidden, [0, 0, 1]);
+    let s = screen(&p, 38, 12);
+    assert!(s.contains("Tab to show 1 more") && s.contains("1 Unknown"), "{s}");
+    assert!(matches!(p.update(Tab.into(), 4), Effect::None));
+    assert_eq!(p.mode, Mode::Browse);
+    assert_eq!(p.visible.len(), 1);
+    assert_eq!(p.current().unwrap().agent(), "agy");
+    assert_eq!(p.hidden_count(), 0);
+    p.update(Char('r').into(), 4);
+    p.update(Char('v').into(), 4);
+    assert_eq!(p.hidden_count(), 0);
+    p.update(Char('r').into(), 4);
+    p.filters[1] = super::cli::Agent::Codex.filter();
+    p.filters[3] = 1;
+    p.filters[4] = 1;
+    p.extend(vec![item("codex", -100_000, Kind::Agent)]);
+    assert_eq!(p.hidden, [0, 1, 0]);
+    let mut extra = item("codex", 100, Kind::Batch);
+    extra.root = "/other".into();
+    let mut success = item("codex", 120, Kind::Batch);
+    success.result = "success".into();
+    p.extend(vec![extra, success]);
+    assert_eq!(p.hidden_count(), 1);
+    p.update(Char('p').into(), 4);
+    let total = p.visible.len() + p.hidden_count();
+    assert_eq!(total, 4);
+    p.update(Tab.into(), 4);
+    assert_eq!(p.visible.len(), total);
+}
+
+#[test]
+fn partial_history_keeps_both_the_warning_and_the_way_to_hidden_rows() {
+    use super::{
+        catalog::{Source, Update},
+        cli::Agent,
+    };
+    let mut p = Picker::new("/repo".into(), 1000, true, Some(Agent::Agy));
+    p.needed();
+    p.extend(vec![item("agy", 90, Kind::Unknown)]);
+    assert!(screen(&p, 38, 12).contains("Reading local history"));
+    p.receive(Update::Finished(Agent::Agy, Source::Partial("missing data".into())));
+    let s = screen(&p, 38, 12);
+    assert!(
+        s.contains("Partial history") && s.contains("Tab to show 1 more") && s.contains("missing data"),
+        "{s}"
+    );
+    p.update(Tab.into(), 4);
+    assert!(p.current().is_some());
+    assert!(matches!(p.update(Enter.into(), 4), Effect::None));
+    assert_eq!(p.mode, Mode::Confirm);
+}
+
+#[test]
 fn worktrees_and_nested_repositories_have_separate_roots() {
     let home = tempfile::tempdir().unwrap();
     let repo = home.path().canonicalize().unwrap();
@@ -272,12 +333,14 @@ fn guide_screens_match_the_browser() {
     ] {
         let mut row = item(agent, now - elapsed, Kind::Personal);
         row.title = title.into();
+        row.search = title.to_lowercase();
         row.result = result.into();
         rows.push(row);
     }
     rows.last_mut().unwrap().prefs.archived = true;
     let mut child = item("codex", now - 120, Kind::Agent);
     child.title = "Review filter persistence".into();
+    child.search = child.title.to_lowercase();
     child.result = "—".into();
     child.parent = Some(rows[0].key.clone());
     child.blocked = Some("Nested task · resume its parent");
@@ -285,6 +348,11 @@ fn guide_screens_match_the_browser() {
     p.extend(rows);
     let render = |p: &Picker| serde_json::json!({ "wide": screen(p, 80, 12), "compact": screen(p, 44, 12) });
     let sessions = render(&p);
+    p.update(Char('/').into(), 4);
+    p.paste("review");
+    p.update(Enter.into(), 4);
+    let hidden = render(&p);
+    p.update(Char('r').into(), 4);
     p.update(Char('f').into(), 4);
     for _ in 0..3 {
         p.update(Down.into(), 4);
@@ -299,7 +367,7 @@ fn guide_screens_match_the_browser() {
     p.update(Char('r').into(), 4);
     p.update(Char('v').into(), 4);
     let archive = render(&p);
-    let screens = serde_json::json!({ "sessions": sessions, "filters": filters, "agent": agent, "archive": archive });
+    let screens = serde_json::json!({ "sessions": sessions, "hidden": hidden, "filters": filters, "agent": agent, "archive": archive });
     let path = "docs/app/resume/screens.json";
     if std::env::var_os("UPDATE_RESUME_SCREENS").is_some() {
         std::fs::write(path, serde_json::to_string_pretty(&screens).unwrap() + "\n").unwrap();

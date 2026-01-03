@@ -51,6 +51,8 @@ pub struct Picker {
     pub yolo: bool,
     pub rows: Vec<Row>,
     pub visible: Vec<usize>,
+    // Extra matches when cycling Personal → All origins.
+    pub hidden: [usize; 3],
     pub pos: usize,
     pub scroll: u16,
     pub filters: [usize; 6],
@@ -71,6 +73,7 @@ impl Picker {
             yolo,
             rows: vec![],
             visible: vec![],
+            hidden: [0; 3],
             pos: 0,
             scroll: 0,
             filters: [0, preset.map_or(0, Agent::filter), 0, 0, 0, 0],
@@ -163,21 +166,38 @@ impl Picker {
             self.pos = pos;
         }
     }
-    fn matches(&self, r: &Row, words: &str) -> bool {
-        let [project, agent, origin, result, age, archive] = self.filters;
+    fn matches_except_origin(&self, r: &Row, words: &str) -> bool {
+        let [project, agent, _, result, age, archive] = self.filters;
         (project != 0 || r.root == self.here)
             && (agent == 0 || r.agent() == self.option(1))
-            && (origin == 1 || r.origin().label() == self.option(2))
             && (result == 0 || r.result == ["", "wip", "success", "failure", "—", "?"][result])
             && (age == 0 || r.when >= self.now - 86400 * [0, 1, 7, 30][age])
             && (archive == 2 || r.prefs.archived == (archive == 1))
             && words.split_whitespace().all(|w| r.search.contains(w))
     }
+    pub fn hidden_count(&self) -> usize {
+        self.hidden.iter().sum()
+    }
     fn apply(&mut self) {
         let words = self.query.text.to_lowercase();
-        self.visible = (0..self.rows.len())
-            .filter(|&i| self.matches(&self.rows[i], &words))
-            .collect();
+        self.hidden = [0; 3];
+        self.visible.clear();
+        for (i, row) in self.rows.iter().enumerate() {
+            if !self.matches_except_origin(row, &words) {
+                continue;
+            }
+            let origin = row.origin();
+            if self.filters[2] == 1 || origin.label() == self.option(2) {
+                self.visible.push(i);
+            } else if self.filters[2] == 0 {
+                match origin {
+                    Kind::Agent => self.hidden[0] += 1,
+                    Kind::Batch => self.hidden[1] += 1,
+                    Kind::Unknown => self.hidden[2] += 1,
+                    Kind::Personal => unreachable!(),
+                }
+            }
+        }
         self.pos = 0;
     }
     pub fn saved(&mut self, notice: &str) {
@@ -293,6 +313,11 @@ impl Picker {
         match self.mode {
             Mode::Search => {
                 match key {
+                    Key::Tab => {
+                        self.mode = Mode::Browse;
+                        self.cycle(2, 1);
+                        return Effect::None;
+                    }
                     Key::Enter | Key::Down => {
                         self.mode = Mode::Browse;
                         return Effect::None;

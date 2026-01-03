@@ -215,6 +215,23 @@ fn resumes_exact_id_in_recorded_directory_and_returns_agent_status() {
 }
 
 #[test]
+fn plain_browser_prints_hidden_count_after_results_before_asking() {
+    let t = tempfile::tempdir().unwrap();
+    let h = t.path().canonicalize().unwrap();
+    setup(&h, "claude");
+    let sdk = "22222222-2222-4333-8444-555555555555";
+    file(
+        h.join(format!(".claude/projects/custom/{sdk}.jsonl")),
+        json!({"sessionId":sdk,"cwd":h,"entrypoint":"sdk-cli"}).to_string(),
+    );
+    let (code, out) = capture(browser(&h).args(["with", "claude"]), &[("blank to cancel", b"\n")]);
+    assert_eq!(code, 0);
+    let hint = out.find("1 other match").unwrap();
+    assert!(out.find("ManualTitle").unwrap() < hint && hint < out.find("blank to cancel").unwrap());
+    assert!(!out.contains(sdk));
+}
+
+#[test]
 fn agy_history_only_promotes_an_independent_conversation_in_the_same_workspace() {
     let tmp = tempfile::tempdir().unwrap();
     let h = tmp.path().canonicalize().unwrap();

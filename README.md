@@ -391,7 +391,7 @@ Here is a sample project with fictional conversations. A dash means no matching 
 [harness]  Resume    /repo
 [Personal] [All agents] [Any verdict] [Any time] [Active]
  / Search sessions
-┌ Sessions   1 / 4 ────────────────────────────────────────────────────────────┐
+┌ Sessions   1 / 4  1 hidden · Tab to show ────────────────────────────────────┐
 │   AGENT   VERDICT  AGE   ORIGIN          TITLE                               │
 │ > codex   wip      3m    Personal        Restore saved filters               │
 │   agy     success  2h    Personal        Fix the mobile menu                 │
@@ -426,15 +426,15 @@ Here is a sample project with fictional conversations. A dash means no matching 
 
 **Verdict.** harness joins local history to notes by agent and UUID. A manual title wins. An unnamed Codex thread may show a short first-line prompt preview marked with ›. This can expose prompt text on a shared screen. A note by itself cannot bring a deleted conversation back.
 
-**Origin.** Interactive CLI records and tracked Antigravity roots normally appear under Personal. Subagents and linked tasks appear under Agent work. Nested tasks require their parent. A reference in another note alone leaves an independent personal session resumable. Batch includes recognized exec, headless and SDK runs. Check Unknown for untracked Antigravity sessions. An agent driving a terminal can look like a human. Use Space to mark a standalone session as personal or agent work, or return to automatic detection.
+**Origin.** Interactive CLI records and tracked Antigravity roots normally appear under Personal. Subagents and linked tasks appear under Agent work. Codex compaction and memory maintenance threads stay out of the list. Nested tasks require their parent. A reference in another note alone leaves an independent personal session resumable. Batch includes recognized exec, headless and SDK runs. For older Antigravity conversations, harness also infers Personal when a local input record matches the conversation ID and its single workspace. Slash commands alone do not count. With no reliable evidence, look under Unknown. An agent driving a terminal can look like a human. Use Space to mark a standalone session as personal or agent work, or return to automatic detection.
 
 **Storage.** Archive and origin corrections are local to harness under `~/.local/state/harness/resume/` or the configured state directory. They leave native history, transcripts and notes untouched. Existing Claude tags stay in place. harness no longer writes them, and ignores the old `[claude] tag` setting.
 
 ### If something goes wrong
 
 - **Unexpected argument.** End `harness resume with` at the agent name. `harness resume with codex resume` and `harness resume with claude --resume` both ask for the session twice. Omit the last argument to browse. Put `--yolo` once, immediately after `resume` for all agents or after `with` for one. `--`, flags, prompts and IDs after the agent fail before history loads (exit 2). Use `harness resume with --help` for browser help or `harness with codex --help` for agent help.
-- **No match.** Reset with `r`, then check Agent in `f`, All origins with Tab, other projects with `p` and archived rows with `v`. Open `?` to distinguish a catalog that has yet to load from partial results or an error. Other agents remain usable.
-- **Missing history.** Codex uses the current account’s `codex app-server` index (CLI 0.180.0 or newer). Antigravity needs local CLI conversation files, logs and workspace metadata. Claude uses the edges of top-level transcripts. An unavailable CLI, missing metadata or an ambiguous workspace may limit what you can see or open.
+- **No match.** In Personal, the hidden count tells you how many more sessions match your search and other filters. Press Tab to see them, even while searching. If there are none, reset with `r`, check Agent in `f`, other projects with `p` and archived rows with `v`. Open `?` to distinguish a catalog that has yet to load from partial results or an error. Other agents remain usable.
+- **Missing history.** Codex uses the current account’s `codex app-server` index (CLI 0.180.0 or newer). Antigravity needs local CLI conversation files, logs and workspace metadata. Its optional `~/.gemini/antigravity-cli/history.jsonl` only helps infer origin. If missing, unreadable or larger than 16 MiB, harness skips that hint. Claude uses the edges of top-level transcripts. An unavailable CLI, missing metadata or an ambiguous workspace may limit what you can see or open.
 - **Launch check failed.** The browser keeps the selection. Check the saved path with `i`. Finish an active Antigravity conversation or Claude background session first. Reopen the browser after fixing a missing CLI or stale history. Esc cancels a pending check.
 - **Basic terminal.** `TERM=dumb` offers a numbered personal list in this project, scoped to the requested agent. Enter a number to continue or leave it blank to cancel. If the requested catalog fails, harness exits with status 1. The browser needs a terminal for input and diagnostics.
 

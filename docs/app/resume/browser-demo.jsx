@@ -6,6 +6,7 @@ import styles from './browser-demo.module.css'
 
 const examples = [
   ['sessions', 'Sessions', 'Read the Logbook verdict next to each title. The selected session is still in progress.'],
+  ['hidden', 'Hidden · Tab', 'The search for “review” matches one delegated task. Press Tab to show it and keep the search.'],
   ['filters', 'Filters · f', 'Set Verdict to wip. The list updates while you change filters. Enter returns to the matching row.'],
   ['agent', 'Agent work · Tab × 2', 'From Personal, press Tab twice to see delegated work. Press b on this review to select its parent.'],
   ['archive', 'Archive · v', 'From Active, press v to browse archived sessions. Press a to restore this one in harness.'],

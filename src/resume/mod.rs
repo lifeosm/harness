@@ -171,7 +171,6 @@ fn plain(p: &mut Picker, rx: Receiver<Update>) -> Result<Option<Row>> {
     if p.visible.is_empty() {
         let prefix = p.filter().map_or(String::new(), |a| format!("{} ", a.name()));
         eprintln!("No personal {prefix}sessions in this project.");
-        return Ok(None);
     }
     for (i, &n) in p.visible.iter().enumerate() {
         let r = &p.rows[n];
@@ -183,6 +182,13 @@ fn plain(p: &mut Picker, rx: Receiver<Update>) -> Result<Option<Row>> {
             r.title,
             r.id()
         );
+    }
+    if p.hidden_count() > 0 {
+        let count = ui::count(p.hidden_count(), "other match", "other matches");
+        eprintln!("{count} · use Tab in the full-screen browser to see all origins.");
+    }
+    if p.visible.is_empty() {
+        return Ok(None);
     }
     eprint!(
         "Resume{} by number (blank to cancel) > ",

@@ -42,7 +42,7 @@ harness resume with claude`}</code></pre>
               <li>Inspect the saved path with <kbd>i</kbd>, then Esc to return. Enter from the list checks the exact session ID and resumes in its directory. Confirm a different project with <kbd>y</kbd>.</li>
             </ol>
             <h2>Who started the session?</h2>
-            <p>Tab cycles from Personal to All origins, Agent work, Batch and Unknown. Interactive CLI sessions and tracked Antigravity roots usually count as personal. Agent work includes linked tasks and subagents. Batch covers recognized exec, headless and SDK runs. Check Unknown for untracked Antigravity sessions.</p>
+            <p>Tab cycles from Personal to All origins, Agent work, Batch and Unknown. Interactive CLI sessions and tracked Antigravity roots usually count as personal. Agent work includes linked tasks and subagents. Batch covers recognized exec, headless and SDK runs. For older Antigravity sessions, harness looks for a matching conversation ID and workspace in local input history. Slash commands alone don’t count. If the evidence is missing or ambiguous, check Unknown.</p>
             <p>Open details with <kbd>i</kbd> to see the evidence. An agent using an interactive terminal can look like a person. Use Space to correct an independent session’s origin or go back to automatic detection. A reference in someone else’s note alone leaves a personal session resumable. For a nested task, press <kbd>b</kbd> in the list to select its known parent, even in another agent.</p>
             <h2>Archive and restore</h2>
             <p>Press <kbd>a</kbd> to put a session away. From Active, press <kbd>v</kbd> for Archived, choose a row and press <kbd>a</kbd> to restore it. Press <kbd>r</kbd> to see active sessions again. Archive and origin choices stay in local harness state. Notes and agent history stay intact.</p>
@@ -57,6 +57,7 @@ harness resume with --yolo codex`}</code></pre>
 harness with agy --conversation <id>
 harness with claude --resume <id>`}</code></pre>
             <h2>When a session is missing</h2>
+            <p>In Personal, the hidden count shows how many more sessions match your search and filters. Press <kbd>Tab</kbd> to reveal them, even while typing a search. If the list is empty, the browser breaks down those matches by origin.</p>
             <p>Check <kbd>?</kbd> for unloaded, partial or unavailable sources. Reset filters with <kbd>r</kbd>, then try All agents, All origins, other projects and the archive. A session needs local history. harness matches notes by agent and UUID. Unnamed Codex threads can show a short prompt preview marked with ›.</p>
             <p>Check your Codex account, Antigravity workspace metadata or Claude transcript directory. If a launch check fails, the selection stays put. Verify the saved path and finish any active Antigravity conversation or Claude background session before retrying. Esc cancels a check.</p>
             <p>A basic terminal (<code>TERM=dumb</code>) shows a numbered list of personal sessions in this project. Enter a number or leave it blank to cancel.</p>

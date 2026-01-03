@@ -121,23 +121,49 @@ fn details(r: &Row) -> Vec<Text> {
 }
 fn list(f: &mut Frame, p: &Picker, area: Rect) {
     let n = p.visible.len();
-    let title = format!(
+    let hidden = p.hidden_count();
+    let mut title = format!(
         "Sessions   {} / {n}{}",
         if n == 0 { 0 } else { p.pos + 1 },
         if p.reading() { "   loading..." } else { "" }
     );
+    if n > 0 && hidden > 0 && !p.reading() {
+        let hint = format!("  {hidden} hidden · Tab to show");
+        if ui::width(&title) + ui::width(&hint) + 4 <= area.width as usize {
+            title.push_str(&hint);
+        } else {
+            title = format!("{}/{n}  Tab +{hidden}", p.pos + 1);
+        }
+    }
     let a = box_area(f, area, &title);
     if n == 0 {
+        let other;
         let msg = if p.reading() {
             "Reading local history..."
+        } else if hidden > 0 {
+            let counts = p
+                .hidden
+                .iter()
+                .zip(&FILTERS[2].1[2..])
+                .filter(|(n, _)| **n > 0)
+                .map(|(n, label)| format!("{n} {label}"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let status = if p.problem().is_some() {
+                "Partial history · ? for sources"
+            } else {
+                "No personal matches."
+            };
+            other = format!("{status}\nTab to show {hidden} more\n{counts}");
+            &other
         } else if p.problem().is_some() {
             "No matches in available history. Press ? for source errors or f to switch agents."
         } else if p.filter().is_some() {
-            "No matches. Press f to change Agent, Tab to include other origins or p for all projects."
+            "No matches. Press f for filters, p for all projects or r to reset."
         } else if p.rows.is_empty() {
             "No local sessions found. Press ? for sources."
         } else {
-            "No matches. Try Tab for all origins, p for all projects or r to reset."
+            "No matches. Try f for filters, p for all projects or r to reset."
         };
         f.render_widget(
             Paragraph::new(msg).centered().wrap(Wrap { trim: true }),
