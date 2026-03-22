@@ -1,5 +1,8 @@
 //! Review one exact conversation. Nothing is persisted until the user saves.
-use super::catalog::{self, Row};
+use super::{
+    catalog::{self, Row},
+    cli::Agent,
+};
 use crate::{agy, config::Config, note::Note, paths, state, store, transcript, ui};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -324,11 +327,52 @@ pub fn save(cfg: &Config, r: &mut Row, edit: Edit<'_>) -> Result<Saved> {
     Ok(if summarize { Saved::Summary } else { Saved::Local })
 }
 
+pub fn explicit(agent: &str, args: &[String]) -> Option<String> {
+    let id = match (agent, args) {
+        ("codex", [cmd, id]) if cmd == "resume" => id,
+        ("claude", [cmd, id]) if matches!(cmd.as_str(), "--resume" | "-r") => id,
+        ("agy", [cmd, id]) if matches!(cmd.as_str(), "--conversation" | "--resume" | "-r") => id,
+        ("agy", [arg]) => arg
+            .strip_prefix("--conversation=")
+            .or_else(|| arg.strip_prefix("--resume="))?,
+        ("claude", [arg]) => arg.strip_prefix("--resume=")?,
+        _ => return None,
+    };
+    catalog::valid(id).then(|| id.to_string())
+}
+
+pub fn target(cfg: &Config, agent: &str, id: &str) -> Option<Row> {
+    let stop = &crate::signals::STOP;
+    let r = catalog::lookup(cfg, Agent::named(agent)?, id, stop).ok()?;
+    if !eligible(&r) || crate::signals::asked_to_stop() {
+        return None;
+    }
+    if note(cfg, &r).ok()?.is_none() {
+        verified_path(&r).ok()?;
+    }
+    Some(r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     const ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn exact_resume_never_guesses_from_operands_or_prompts() {
+        for (agent, args) in [
+            ("codex", vec!["-m", "resume", ID]),
+            ("codex", vec!["fork", ID]),
+            ("codex", vec!["resume", "--last"]),
+            ("claude", vec!["-p", "--resume", ID]),
+            ("agy", vec!["--", "--conversation", ID]),
+            ("claude", vec!["--resume", "name"]),
+        ] {
+            assert!(explicit(agent, &args.into_iter().map(String::from).collect::<Vec<_>>()).is_none());
+        }
+        assert_eq!(explicit("agy", &[format!("--resume={ID}")]).as_deref(), Some(ID));
+    }
 
     #[test]
     fn bounded_windows_preserve_tail_boundary_and_verify_middle_turns_on_save() {

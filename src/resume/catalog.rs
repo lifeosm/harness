@@ -699,7 +699,37 @@ fn claude(stop: &AtomicBool, partial: &mut Option<String>) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+/// Re-resolve an explicit ID against the same account and root rules as the list.
+pub(super) fn lookup(cfg: &Config, agent: Agent, id: &str, stop: &AtomicBool) -> Result<Row> {
+    ensure!(valid(id), "Invalid session ID");
+    let index = Index::load(cfg, stop);
+    let rows = match agent {
+        Agent::Codex => {
+            let mut found = vec![];
+            codex::list(stop, |rows| found.extend(rows), Some(id))?;
+            found
+        }
+        Agent::Agy => antigravity(&index, |_| {})?,
+        Agent::Claude => claude(stop, &mut None)?,
+    };
+    let mut matches = rows.into_iter().filter(|r| r.id() == id);
+    let row = matches
+        .next()
+        .and_then(|r| index.enrich(cfg, r))
+        .ok_or_else(|| anyhow::anyhow!("Session unavailable"))?;
+    ensure!(
+        matches.next().is_none() && row.blocked.is_none(),
+        "Unavailable or nested session"
+    );
+    validate(&row, stop, true)?;
+    Ok(row)
+}
+
 pub fn check(r: &Row, stop: &AtomicBool) -> Result<()> {
+    validate(r, stop, false)
+}
+
+fn validate(r: &Row, stop: &AtomicBool, fresh: bool) -> Result<()> {
     ensure!(
         r.blocked.is_none() && valid_key(&r.key),
         "This session cannot be resumed"
@@ -714,14 +744,16 @@ pub fn check(r: &Row, stop: &AtomicBool) -> Result<()> {
     let id = r.id();
     match r.agent() {
         "agy" => {
-            let cfg = Config::load()?;
-            let index = Index::load(&cfg, stop);
-            let valid = antigravity(&index, |_| {})?
-                .into_iter()
-                .find(|v| v.key == r.key)
-                .and_then(|v| index.enrich(&cfg, v))
-                .is_some_and(|v| v.cwd == r.cwd && v.blocked.is_none());
-            ensure!(valid, "Antigravity session changed");
+            if !fresh {
+                let cfg = Config::load()?;
+                let index = Index::load(&cfg, stop);
+                let valid = antigravity(&index, |_| {})?
+                    .into_iter()
+                    .find(|v| v.key == r.key)
+                    .and_then(|v| index.enrich(&cfg, v))
+                    .is_some_and(|v| v.cwd == r.cwd && v.blocked.is_none());
+                ensure!(valid, "Antigravity session changed");
+            }
             let list = process::output("agy", &["conversations", "list", "--limit", "0"], stop)?;
             let mut entries = list.lines().filter_map(|l| {
                 let mut words = l.split_whitespace();
@@ -751,6 +783,9 @@ pub fn check(r: &Row, stop: &AtomicBool) -> Result<()> {
             );
         }
         "codex" => {
+            if fresh {
+                return Ok(());
+            }
             let mut found = false;
             codex::list(
                 stop,

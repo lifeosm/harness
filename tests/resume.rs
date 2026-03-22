@@ -571,6 +571,30 @@ fn historical(h: &Path, agent: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn successful_explicit_resume_without_hooks_firing_can_mark_once() {
+    for agent in ["claude", "agy", "codex"] {
+        let t = tempfile::tempdir().unwrap();
+        let h = t.path().canonicalize().unwrap();
+        let path = historical(&h, agent);
+        let (status, output) = capture(
+            browser(&h).args(["with", agent]),
+            &[("blank to cancel", b"1\n"), ("Result ", b"w\n")],
+        );
+        assert_eq!(status, 0, "{agent} {output}");
+        assert_eq!(output.matches("Result ").count(), 1, "{agent} {output}");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("result: wip") && text.contains(ID), "{text}");
+        let (status, output) = capture(
+            browser(&h).args(["with", agent]),
+            &[("blank to cancel", b"1\n"), ("Result ", b"\n")],
+        );
+        assert_eq!(status, 0);
+        assert_eq!(output.matches("Result ").count(), 1, "{agent} {output}");
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+}
+
+#[test]
 fn browser_reviews_without_launching_and_preserves_the_native_file() {
     let t = tempfile::tempdir().unwrap();
     let h = t.path().canonicalize().unwrap();
@@ -597,4 +621,43 @@ fn browser_reviews_without_launching_and_preserves_the_native_file() {
     assert!(note.contains("Useful name") && note.contains("result: wip"), "{note}");
     assert_eq!(fs::read(history).unwrap(), before);
     assert!(!h.join("argv").exists());
+}
+
+#[test]
+fn explicit_resume_is_cancellable_with_or_without_a_start_hook() {
+    for (agent, option) in [("agy", "--conversation"), ("codex", "resume"), ("claude", "--resume")] {
+        let t = tempfile::tempdir().unwrap();
+        let h = t.path().canonicalize().unwrap();
+        let note = historical(&h, agent);
+        if agent == "claude" {
+            let exe = h.join(agent);
+            let script = fs::read_to_string(&exe).unwrap();
+            let start = json!({"session_id":ID,"hook_event_name":"SessionStart","source":"resume","cwd":h.join("work area"),"transcript_path":h.join(format!(".claude/projects/custom/{ID}.jsonl"))});
+            file(
+                &exe,
+                script.replace("pwd >", &format!("echo '{start}' | \"{BIN}\" hook claude\npwd >")),
+            );
+        }
+        let mut cmd = Command::new(BIN);
+        cmd.env_clear()
+            .current_dir(&h)
+            .env("HOME", &h)
+            .env("PATH", format!("{}:/usr/bin:/bin", h.display()))
+            .env("TERM", "dumb")
+            .env("NO_COLOR", "1")
+            .args(["with", agent, option, ID]);
+        let (code, out) = capture(&mut cmd, &[("Result ", b"\x04")]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("Result ") && !out.contains("kept"), "{out}");
+        assert!(!note.exists());
+        if agent == "claude" {
+            assert!(
+                h.join(format!(".local/state/harness/sessions/claude-{ID}.json"))
+                    .exists()
+            );
+        }
+        let (code, out) = capture(cmd.env("HARNESS", "off"), &[]);
+        assert_eq!(code, 0);
+        assert!(!out.contains("Result ") && !note.exists(), "{out}");
+    }
 }

@@ -21,6 +21,7 @@ use crate::hook::MARKERS;
 use crate::init;
 use crate::invocation;
 use crate::progress;
+use crate::resume::review;
 use crate::signals;
 use crate::state::{self, Launch};
 use crate::store;
@@ -139,7 +140,22 @@ pub fn run_in(agent: &str, args: &[String], no_wait: bool, yolo: bool, dir: Opti
             .iter()
             .any(|a| a == "--dangerously-bypass-hook-trust"),
     };
-    if let Err(e) = contained(|| after(&cfg, &token, launch, &cwd, ran, &termios, no_wait, &expect)) {
+    if let Err(e) = contained(|| {
+        let explicit = (code == 0 && !expect.informational && expect.kept.is_none())
+            .then(|| review::explicit(agent, args))
+            .flatten();
+        after(
+            &cfg,
+            &token,
+            launch,
+            &cwd,
+            ran,
+            &termios,
+            no_wait,
+            &expect,
+            explicit.as_deref(),
+        )
+    }) {
         termios.restore();
         state::log(&format!("after {agent}: {e:#}"));
         say!("harness: {e:#}");
@@ -258,6 +274,7 @@ fn after(
     termios: &Termios,
     no_wait: bool,
     expect: &Expect,
+    explicit: Option<&str>,
 ) -> Result<()> {
     // The regression of the terminal checks this path in a debug build.
     #[cfg(debug_assertions)]
@@ -265,7 +282,7 @@ fn after(
         panic!("HARNESS_TEST_PANIC");
     }
     let cfg = cfg.clone();
-    let roots = {
+    let mut roots = {
         let _g = state::global_lock()?;
         let mut l = state::load_launch(token).unwrap_or(launch);
         l.ended_at = Some(state::now());
@@ -274,33 +291,54 @@ fn after(
     };
     // Unlocked: a launch that linked nothing says why, if local files tell;
     // the summaries left pending are still handled below.
-    if roots.is_empty()
-        && !signals::asked_to_stop()
-        && let Some(why) = no_session(
+    let ask = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let mut fallback = None;
+    // SessionStart can link an old conversation without creating a note.
+    // Never infer an ID from recency, cwd or a different root in the launch.
+    let missing = explicit.filter(|id| {
+        let key = store::key(expect.agent, id);
+        roots.is_empty() || (roots.len() == 1 && roots[0] == key && !store::note_path(&cfg, &key).exists())
+    });
+    if (roots.is_empty() || missing.is_some()) && !signals::asked_to_stop() {
+        if let Some(why) = no_session(
             expect,
             crate::hook::disabled(),
             || init::hooks_of(expect.agent),
             || init::codex_trust(&crate::paths::codex_hooks()),
-        )
-        && !signals::asked_to_stop()
-    {
-        say!("{}", no_session_line(expect.agent, why));
+        ) {
+            if roots.is_empty() && !signals::asked_to_stop() {
+                say!("{}", no_session_line(expect.agent, why));
+            }
+        } else if ask
+            && let Some(id) = missing
+            && let Some(row) = review::target(&cfg, expect.agent, id)
+        {
+            if roots.is_empty() {
+                roots.push(row.key.clone());
+            }
+            if row.revision.is_none() {
+                fallback = Some(row);
+            }
+        }
     }
-
-    let ask = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    roots.retain(|k| fallback.as_ref().is_some_and(|r| &r.key == k) || store::note_path(&cfg, k).exists());
     let mut marked = Vec::new();
     let several = roots.len() > 1;
     let mut cancelled = false;
     // Keys pressed for the agent are not answers; flushed only when a
     // question follows, so a command typed ahead for the shell survives.
-    if ask && roots.iter().any(|k| store::note_path(&cfg, k).exists()) {
+    if ask && !roots.is_empty() {
         termios.flush_input();
     }
-    for key in roots.iter().filter(|k| store::note_path(&cfg, k).exists()) {
+    for key in &roots {
         if !ask || cancelled || signals::asked_to_stop() {
             continue;
         }
-        let facts = facts(&cfg, key, (!several).then_some(ran));
+        let mut facts = facts(&cfg, key, (!several).then_some(ran));
+        if let Some(row) = &fallback {
+            facts.title = row.title.clone();
+            facts.project = row.project.clone();
+        }
         let answer = if card::fits() {
             match card::ask(facts.clone()) {
                 Ok(card::Outcome::Save { result, why }) => Ok(Some((result, why))),
@@ -312,16 +350,22 @@ fn after(
                 Err(f) => {
                     state::log(&format!("card: {:#}; asking by line", f.error));
                     termios.restore();
-                    ask_result(&cfg, key, Some(&f.focus), f.why.as_deref())
+                    ask_result(&facts, Some(&f.focus), f.why.as_deref())
                 }
             }
         } else {
-            ask_result(&cfg, key, None, None)
+            ask_result(&facts, None, None)
         };
         match answer {
             Ok(Some((result, why))) => {
                 // An error on one session leaves the others to be summarized.
-                let saved = signals::saving(|| store::mark_if_changed(&cfg, key, &result, why.as_deref()));
+                let saved = signals::saving(|| {
+                    if let Some(row) = &mut fallback {
+                        return review::save(&cfg, row, review::Edit::Verdict(&result, why.as_deref()))
+                            .map(|saved| saved != review::Saved::Unchanged);
+                    }
+                    store::mark_if_changed(&cfg, key, &result, why.as_deref())
+                });
                 let changed = match saved {
                     Ok(c) => c,
                     Err(e) => {
@@ -331,7 +375,7 @@ fn after(
                 };
                 if changed && result != "wip" {
                     marked.push(key.clone());
-                } else if !changed {
+                } else if !changed && fallback.is_none() {
                     // A resumed session keeps its verdict; its name may be new,
                     // and its summary behind. Both are saved as one step.
                     let (title, request) = signals::saving(|| {
@@ -363,6 +407,7 @@ fn after(
             }
             // Asked to stop by a signal: the terminal may be gone.
             Ok(None) if signals::asked_to_stop() => {}
+            Ok(None) if fallback.as_ref().is_some_and(|r| r.revision.is_none()) => {}
             Ok(None) => {
                 for l in card::receipt(&facts, &facts.current, None, false) {
                     say!("{l}");
@@ -521,18 +566,13 @@ fn open_notes<'a>(files: &[(&std::path::Path, &'a str)]) -> Vec<(&'a str, String
 /// The line prompt. `focus` and `draft`: what the card had chosen and typed
 /// when it gave up, so falling back loses nothing.
 fn ask_result(
-    cfg: &Config,
-    key: &str,
+    facts: &card::Facts,
     focus: Option<&str>,
     draft: Option<&str>,
 ) -> Result<Option<(String, Option<String>)>> {
-    let n = store::read(&store::note_path(cfg, key))?;
-    let current = focus
-        .map(String::from)
-        .or_else(|| n.get("result"))
-        .unwrap_or_else(|| "wip".into());
-    let title = n.get("title").unwrap_or_else(|| store::placeholder_title(key));
-    let project = n.get("project").unwrap_or_default();
+    let current = focus.unwrap_or(&facts.current).to_owned();
+    let title = ui::clean(&facts.title);
+    let project = ui::clean(&facts.project);
     let mut err = std::io::stderr();
     let options: Vec<String> = store::RESULTS
         .iter()

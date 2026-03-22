@@ -94,8 +94,12 @@ fn now_ms() -> i64 {
     ts.tv_sec * 1000 + ts.tv_nsec / 1_000_000
 }
 
+/// Cancellation flag shared with catalog subprocesses.
+pub(crate) static STOP: AtomicBool = AtomicBool::new(false);
+
 /// Asks harness to stop, as a signal does; whether this was the first ask.
 fn ask_to_stop() -> bool {
+    STOP.store(true, Ordering::Relaxed);
     ASKED_AT
         .compare_exchange(0, now_ms().max(1), Ordering::SeqCst, Ordering::SeqCst)
         .is_ok()
