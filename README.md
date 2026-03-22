@@ -398,7 +398,7 @@ Here is a sample project with fictional conversations. A dash means no matching 
 │   claude  failure  1d    Personal        Investigate a flaky test            │
 │   codex   —        2d    Personal        Sketch the settings page            │
 └──────────────────────────────────────────────────────────────────────────────┘
- Tab origin   p projects   v archive   r reset   i details   a archive/restore
+ o preview   n rename   m verdict   i details   Tab origin   v archive
  Enter resume    / search    f filters    Space actions    ? help    Esc exit
 ```
 
@@ -417,7 +417,10 @@ Here is a sample project with fictional conversations. A dash means no matching 
 | Tab / Shift+Tab | Cycle Personal, All origins, Agent work, Batch and Unknown. |
 | `p` / `v` / `r` | Toggle all projects, cycle Active → Archived → Both or reset to the starting view. |
 | `i` / `?` | Inspect the session or see keys and source status. Scroll with `j` and `k`. |
-| Space | Open actions. Resume, archive, restore or correct the inferred origin where available. |
+| o | Preview the note and dialogue. Scroll with j/k or the arrow keys. |
+| n | Rename in the Logbook. Ctrl+U clears the field. Enter saves. |
+| m | Select success, failure or work in progress with s/f/w. Enter confirms. Failure offers an optional reason before saving. |
+| Space | Open actions, including archive, restore and origin correction where available. |
 | Enter / Esc | Open the selection or go back. Esc from the list exits. |
 
 ### What belongs in the list
@@ -425,6 +428,20 @@ Here is a sample project with fictional conversations. A dash means no matching 
 **Project.** harness resolves the recorded working directory to its nearest Git worktree or a more specific configured project. Outside both, it matches the directory itself. Sibling worktrees stay separate. Use `p` and search for a path to widen the scope. The browser checks the selected session before launching its exact ID in the recorded directory. For a different project or `--yolo`, review the agent and directory and confirm with `y`. Changing the Agent filter keeps the requested permission mode.
 
 **Verdict.** harness joins local history to notes by agent and UUID. A manual title wins. An unnamed Codex thread may show a short first-line prompt preview marked with ›. This can expose prompt text on a shared screen. A note by itself cannot bring a deleted conversation back.
+
+### Review a session without continuing it
+
+Two rows have the same title? Press `o` on each and compare the first request and latest reply. Preview reads the note and samples the ends of the local transcript. Long turns can be missing or cut short. Tool results and reasoning blocks stay out of the preview. Use `i` for the exact ID and path.
+
+From the preview or list, press `n`, Ctrl+U, type a name and press Enter. Press `m`, then `f`, Enter, type what went wrong and press Enter again. Esc cancels the open dialog. Search and verdict filters update after a save, so the row can leave the list. Press `r` to reset filters and `/` to find the new title.
+
+A dash means no Logbook note. The first save requires a readable conversation bound to that ID. A rename creates a work-in-progress note. A changed success or failure queues the usual summary, which can send dialogue to the configured provider. Preview and rename alone never request a summary. Native titles and transcripts stay untouched.
+
+For `?`, repair the unreadable note before editing. For a nested task, use `b` to find its parent. If the note changed elsewhere, reopen the browser before saving. Missing, conflicting or active sessions can fail the agent check. Check the account and directory with `i` and retry after the session exits.
+
+### Leave without sending a message
+
+After a successful interactive resume, you can give a verdict even if you only read the conversation. Enter keeps the current verdict. Esc skips the card without creating a note. This also works with an exact ID through `harness with codex resume <id>`, `harness with agy --conversation <id>` or `harness with claude --resume <id>`. The fallback needs working hooks and a verifiable local session. It never guesses from the latest session, a title or extra agent arguments.
 
 **Origin.** Interactive CLI records and tracked Antigravity roots normally appear under Personal. Subagents and linked tasks appear under Agent work. Codex compaction and memory maintenance threads stay out of the list. Nested tasks require their parent. A reference in another note alone leaves an independent personal session resumable. Batch includes recognized exec, headless and SDK runs. For older Antigravity conversations, harness also infers Personal when a local input record matches the conversation ID and its single workspace. Slash commands alone do not count. With no reliable evidence, look under Unknown. An agent driving a terminal can look like a human. Use Space to mark a standalone session as personal or agent work, or return to automatic detection.
 

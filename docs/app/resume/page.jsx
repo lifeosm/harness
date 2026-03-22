@@ -25,10 +25,21 @@ export default function Resume() {
           <header className="changelog-head">
             <p className="eyebrow"><span className="eyebrow-dot" />TERMINAL GUIDE · V0.4.1</p>
             <h1>Resume a <span className="release-tag">session.</span></h1>
-            <p className="lead">Run <code>harness resume</code> from your project. Start with your own conversations across Antigravity CLI, Codex and Claude Code. Pick a row with ↑ and ↓, inspect it with <kbd>i</kbd> and press Enter from the list to continue.</p>
+            <p className="lead">Run <code>harness resume</code> from your project. Start with your own conversations across Antigravity CLI, Codex and Claude Code. Pick a row with ↑ and ↓, preview it with <kbd>o</kbd> and press Enter from the list to continue.</p>
           </header>
           <BrowserDemo />
           <div className="prose">
+            <h2>Two sessions, one title</h2>
+            <p>Press <kbd>o</kbd> to read the note and excerpts from the beginning and end of the conversation. Long turns can be truncated or missing. Scroll with j and k. Press Esc, move down a row and compare the replies. Use <kbd>i</kbd> for the session ID and directory.</p>
+            <ol>
+              <li>From the preview or list, press <kbd>n</kbd> and Ctrl+U. Type a title you’ll recognize and press Enter. Your name stays in the Logbook. The agent’s history stays untouched.</li>
+              <li>Press <kbd>m</kbd> and choose success (s), failure (f) or work in progress (w). Press Enter. For failure, add an optional reason and press Enter again. Esc cancels the open dialog.</li>
+              <li>If a filter hides the changed row, press <kbd>r</kbd> and search for the new name with <kbd>/</kbd>.</li>
+            </ol>
+            <p>A dash means there’s no note yet. The first save needs a verified local conversation. Naming it creates a work-in-progress note. Saving a new success or failure queues a summary and can send dialogue to your configured provider. Preview and rename alone stay local.</p>
+            <p>For a nested task use <kbd>b</kbd> to select its parent. Repair an unreadable note (?) before editing. If a note changed, reopen the browser. If a session check fails, verify the account, directory and ID and close any active session before retrying.</p>
+            <h2>Just looking?</h2>
+            <p>Resume a session, read the last answer and exit normally. Even without another message, you can mark it on the way out. Enter keeps the current result. Esc skips the card without creating a note. This also works with the exact ID commands below. The fallback needs working hooks, an interactive terminal and a verified session. It skips ambiguous launches and extra agent arguments.</p>
             <h2>Start with one agent</h2>
             <pre><code>{`harness resume with codex
 harness resume with agy
