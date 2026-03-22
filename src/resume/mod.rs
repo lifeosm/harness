@@ -4,6 +4,7 @@ pub mod cli;
 mod codex;
 mod picker;
 mod process;
+pub(crate) mod review;
 mod view;
 
 use anyhow::{Result, ensure};
@@ -113,7 +114,7 @@ pub fn run(preset: Option<Agent>, yolo: bool) -> Result<i32> {
                 }
                 plain(&mut p, rx)
             } else {
-                browse(&mut p, rx, load)
+                browse(&cfg, &mut p, rx, load)
             };
             stop.store(true, Ordering::Relaxed);
             result
@@ -240,7 +241,7 @@ fn preflight(row: &Row) -> Result<Option<Result<()>>> {
     })
 }
 
-fn browse(p: &mut Picker, rx: Receiver<Update>, load: impl Fn(Agent)) -> Result<Option<Row>> {
+fn browse(cfg: &Config, p: &mut Picker, rx: Receiver<Update>, load: impl Fn(Agent)) -> Result<Option<Row>> {
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr()))?;
     let mut dirty = true;
     let mut moved = false;
@@ -258,7 +259,7 @@ fn browse(p: &mut Picker, rx: Receiver<Update>, load: impl Fn(Agent)) -> Result<
             dirty = true
         }
         if dirty {
-            terminal.draw(|f| view::draw(f, p))?;
+            terminal.draw(|f| p.scroll = view::draw(f, p))?;
             dirty = false;
         }
         let Some(input) = next_event()? else { continue };
@@ -283,11 +284,67 @@ fn browse(p: &mut Picker, rx: Receiver<Update>, load: impl Fn(Agent)) -> Result<
                         let Some(row) = p.current().cloned() else { continue };
                         p.mode = Mode::Browse;
                         p.notice = format!("Checking {} · Esc cancels", row.agent());
-                        terminal.draw(|f| view::draw(f, p))?;
+                        terminal.draw(|f| {
+                            view::draw(f, p);
+                        })?;
                         match preflight(&row)? {
                             Some(Ok(())) => return Ok(Some(row)),
                             Some(Err(e)) => p.notice = format!("Cannot resume · {e}"),
                             None => p.notice = "Cancelled".into(),
+                        }
+                    }
+                    Effect::Inspect => {
+                        if let Some(row) = p.current() {
+                            p.preview = review::Preview::load(cfg, row, p.mode == Mode::Preview)
+                        }
+                    }
+                    Effect::Commit => {
+                        let Some(row) = p.current().cloned() else { continue };
+                        let edit = match p.mode {
+                            Mode::Rename => review::Edit::Title(&p.edit.text),
+                            Mode::Reason => review::Edit::Verdict("failure", Some(&p.edit.text)),
+                            Mode::Verdict(i) => review::Edit::Verdict(crate::store::RESULTS[i], None),
+                            _ => continue,
+                        };
+                        let rename = p.mode == Mode::Rename;
+                        p.mode = Mode::Browse;
+                        p.notice = "Checking session · Esc cancels".into();
+                        terminal.draw(|f| {
+                            view::draw(f, p);
+                        })?;
+                        match preflight(&row)? {
+                            None => p.notice = "Cancelled".into(),
+                            Some(Err(e)) => p.notice = format!("Cannot save · {e}"),
+                            Some(Ok(())) => {
+                                let row = &mut p.rows[p.visible[p.pos]];
+                                match review::save(cfg, row, edit) {
+                                    Ok(saved) => {
+                                        let start = saved == review::Saved::Summary;
+                                        let worker = start
+                                            .then(|| crate::summary::spawn_background(std::slice::from_ref(&row.key)))
+                                            .flatten();
+                                        let failed = start && worker.is_none();
+                                        if let Some(mut worker) = worker {
+                                            // The browser can stay open across many verdicts.
+                                            std::thread::spawn(move || {
+                                                let _ = worker.wait();
+                                            });
+                                        }
+                                        p.saved(if saved == review::Saved::Unchanged {
+                                            "Verdict unchanged"
+                                        } else if failed {
+                                            "Saved · retry with harness summarize"
+                                        } else if rename {
+                                            "Title saved in Logbook"
+                                        } else if start {
+                                            "Verdict saved · summary queued"
+                                        } else {
+                                            "Verdict saved"
+                                        })
+                                    }
+                                    Err(e) => p.notice = format!("Cannot save · {e}"),
+                                }
+                            }
                         }
                     }
                     Effect::Save(prefs) => {

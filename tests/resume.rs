@@ -512,3 +512,89 @@ fn plain_browser_distinguishes_empty_from_all_sources_failed() {
     file(home.join(".claude/projects"), "not a directory");
     assert_eq!(run(&mut browser(&home), b""), 1);
 }
+
+fn historical(h: &Path, agent: &str) -> std::path::PathBuf {
+    setup(h, agent);
+    let logbook = h.join(format!("Logbook/1. Stream/{agent}-{ID}.md"));
+    fs::remove_file(&logbook).unwrap();
+    let exe = h.join(agent);
+    file(&exe, fs::read_to_string(&exe).unwrap().replace("exit 19", "exit 0"));
+    let cwd = h.join("work area");
+    match agent {
+        "agy" => {
+            let cli = h.join(".gemini/antigravity-cli");
+            file(cli.join(format!("brain/{ID}/.system_generated/logs/transcript.jsonl")),
+                json!({"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","content":"<USER_REQUEST>ReviewMe</USER_REQUEST>"}).to_string());
+            file(
+                cli.join("history.jsonl"),
+                json!({"conversationId":ID,"workspace":cwd,"timestamp":1,"display":"ReviewMe"}).to_string(),
+            );
+        }
+        "codex" => {
+            let path = h.join(format!(".codex/sessions/rollout-{ID}.jsonl"));
+            let meta = json!({"type":"session_meta","payload":{"id":ID,"cwd":cwd}});
+            let msg = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ReviewMe"}]}});
+            file(&path, format!("{meta}\n{msg}\n"));
+            file(h.join("page"),json!({"id":2,"result":{"data":[{"id":ID,"path":path,"source":"cli","cwd":cwd,"updatedAt":200,"name":"AutoTitle"}],"nextCursor":null}}).to_string()+"\n");
+            let hooks = h.join(".codex/hooks.json");
+            file(
+                h.join(".codex/config.toml"),
+                ["session_start", "stop", "subagent_start"]
+                    .map(|key| {
+                        format!(
+                            "[hooks.state.\"{}:{key}:0:0\"]\ntrusted_hash = \"sha256:test\"\n",
+                            hooks.display()
+                        )
+                    })
+                    .concat(),
+            );
+        }
+        _ => {
+            let line =
+                json!({"sessionId":ID,"cwd":cwd,"entrypoint":"cli","type":"user","message":{"content":"ReviewMe"}});
+            file(
+                h.join(format!(".claude/projects/custom/{ID}.jsonl")),
+                format!("{line}\n"),
+            );
+        }
+    }
+    let hooks = Command::new(BIN)
+        .env_clear()
+        .env("HOME", h)
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir(h)
+        .args(["hooks", "install"])
+        .output()
+        .unwrap();
+    assert!(hooks.status.success(), "{hooks:?}");
+    logbook
+}
+
+#[test]
+fn browser_reviews_without_launching_and_preserves_the_native_file() {
+    let t = tempfile::tempdir().unwrap();
+    let h = t.path().canonicalize().unwrap();
+    let path = historical(&h, "codex");
+    let history = h.join(format!(".codex/sessions/rollout-{ID}.jsonl"));
+    let before = fs::read(&history).unwrap();
+    let open = || {
+        let mut c = browser(&h);
+        c.args(["with", "codex"]).env("TERM", "xterm");
+        c
+    };
+    let (code, screen) = capture(
+        &mut open(),
+        &[("AutoTitle", b"o"), ("ReviewMe", b"n"), ("NEW", b"\x03")],
+    );
+    assert_eq!(code, 0, "{screen}");
+    assert!(!path.exists());
+    let (code, screen) = capture(
+        &mut open(),
+        &[("AutoTitle", b"n"), ("NEW", b"\x15Useful name\r"), ("saved", b"q")],
+    );
+    assert_eq!(code, 0, "{screen}");
+    let note = fs::read_to_string(path).unwrap();
+    assert!(note.contains("Useful name") && note.contains("result: wip"), "{note}");
+    assert_eq!(fs::read(history).unwrap(), before);
+    assert!(!h.join("argv").exists());
+}

@@ -58,6 +58,7 @@ fn row(v: &Value) -> Option<Row> {
     Some(Row {
         key: store::key("codex", id),
         cwd: v["cwd"].as_str()?.into(),
+        rollout: v["path"].as_str().filter(|s| !s.is_empty()).map(Into::into),
         kind,
         evidence: evidence.into(),
         parent,

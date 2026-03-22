@@ -126,6 +126,11 @@ pub fn create(cfg: &Config, s: &Session) -> Result<bool> {
         .filter(|_| s.agent != "agy")
         .map(|t| transcript::facts(&s.agent, &paths::expand(t)))
         .unwrap_or_default();
+    write(&path, &new_note(cfg, s, facts))?;
+    Ok(true)
+}
+
+pub fn new_note(cfg: &Config, s: &Session, facts: transcript::Facts) -> Note {
     let data = json!({
         "schema": SCHEMA,
         "agent": s.agent,
@@ -156,8 +161,7 @@ pub fn create(cfg: &Config, s: &Session) -> Result<bool> {
         Template::load(&cfg.memory_dir()).footnote.as_deref(),
     );
     n.set_text("harness", VERSION);
-    write(&path, &n)?;
-    Ok(true)
+    n
 }
 
 /// Adds a thread to the root: to its note if it exists, else to its record.
@@ -314,9 +318,14 @@ pub fn mark(cfg: &Config, key: &str, result: &str, why: Option<&str>) -> Result<
     let path = note_path(cfg, key);
     let mut n = read(&path)?;
     refresh_facts(&mut n, &fresh.facts);
+    set_verdict(&mut n, key, result, why, fresh.name.as_deref());
+    write(&path, &n)
+}
+
+pub fn set_verdict(n: &mut Note, key: &str, result: &str, why: Option<&str>, name: Option<&str>) {
     n.set("result", Some(result));
     let mut data = n.data().unwrap_or_else(|| json!({"schema": SCHEMA}));
-    apply_title(&mut n, &mut data, key, fresh.name.as_deref(), None);
+    apply_title(n, &mut data, key, name, None);
     data["marked_at"] = json!(state::now());
     data["marked_by"] = json!("human");
     // `None` keeps the reason of a failure; an empty one clears it.
@@ -327,12 +336,11 @@ pub fn mark(cfg: &Config, key: &str, result: &str, why: Option<&str>) -> Result<
         None => {}
     }
     if result == "wip" {
-        unpend(&mut data, &mut n);
+        unpend(&mut data, n);
     } else {
-        pend(&mut data, &mut n);
+        pend(&mut data, n);
     }
     n.set_data(&data);
-    write(&path, &n)
 }
 
 /// Whether a marked note's summary is behind its transcript: missing,

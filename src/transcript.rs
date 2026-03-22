@@ -93,8 +93,12 @@ fn codex_name(index: &Path, id: &str) -> Option<String> {
 
 /// The words of the human and the agent, without tool calls and their output.
 pub fn dialogue(agent: &str, path: &Path) -> Vec<(String, String)> {
+    messages(agent, lines(path))
+}
+
+pub fn messages(agent: &str, records: impl IntoIterator<Item = Value>) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for v in lines(path) {
+    for v in records {
         if agent == "agy" {
             if let Some((role, text)) = crate::agy::message(&v) {
                 push(&mut out, role, text);
@@ -111,6 +115,12 @@ pub fn dialogue(agent: &str, path: &Path) -> Vec<(String, String)> {
             let kinds = &p["internal_chat_message_metadata_passthrough"]["content_item_kinds"];
             let items = p["content"].as_array().cloned().unwrap_or_default();
             for (i, c) in items.iter().enumerate() {
+                if c["type"]
+                    .as_str()
+                    .is_some_and(|t| !matches!(t, "input_text" | "output_text" | "text"))
+                {
+                    continue;
+                }
                 let Some(text) = c["text"].as_str() else { continue };
                 if role == "user" {
                     let kind = kinds.get(i).and_then(Value::as_str);

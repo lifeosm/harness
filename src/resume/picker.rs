@@ -16,6 +16,10 @@ pub enum Mode {
     Details,
     Actions(usize),
     Confirm,
+    Preview,
+    Rename,
+    Verdict(usize),
+    Reason,
 }
 
 pub enum Effect {
@@ -23,6 +27,8 @@ pub enum Effect {
     Quit,
     Launch,
     Save(Preferences),
+    Inspect,
+    Commit,
 }
 
 pub const FILTERS: [(&str, &[&str]); 6] = [
@@ -57,6 +63,8 @@ pub struct Picker {
     pub scroll: u16,
     pub filters: [usize; 6],
     pub query: LineEdit,
+    pub edit: LineEdit,
+    pub preview: super::review::Preview,
     pub mode: Mode,
     pub notice: String,
     pub warnings: Vec<String>,
@@ -78,6 +86,8 @@ impl Picker {
             scroll: 0,
             filters: [0, preset.map_or(0, Agent::filter), 0, 0, 0, 0],
             query: LineEdit::default(),
+            edit: LineEdit::default(),
+            preview: Default::default(),
             mode: Mode::Browse,
             notice: String::new(),
             warnings: vec![],
@@ -145,13 +155,19 @@ impl Picker {
         let key = self.current().map(|r| r.key.clone());
         // An active session can move between cursor pages. Keep local changes
         // and the identity of an open confirmation while merging fresher rows.
-        let prior: std::collections::HashMap<_, _> = self.rows.iter().map(|r| (&r.key, &r.prefs)).collect();
+        let prior: std::collections::HashMap<_, _> = self.rows.iter().map(|r| (&r.key, r)).collect();
         for r in &mut rows {
-            if let Some(prefs) = prior.get(&r.key) {
-                r.prefs = (*prefs).clone();
+            if let Some(old) = prior.get(&r.key) {
+                r.prefs = old.prefs.clone();
+                if old.revision != r.revision {
+                    r.revision = old.revision;
+                    r.title.clone_from(&old.title);
+                    r.result.clone_from(&old.result);
+                    r.reindex();
+                }
             }
         }
-        if matches!(self.mode, Mode::Confirm | Mode::Actions(_)) {
+        if !matches!(self.mode, Mode::Browse | Mode::Search | Mode::Filters(_)) {
             rows.retain(|r| Some(&r.key) != key.as_ref());
         }
         self.rows.append(&mut rows);
@@ -223,7 +239,28 @@ impl Picker {
         if r.blocked.is_none() {
             actions.extend(["Mark as personal", "Mark as agent work", "Use detected origin"])
         }
+        actions.push("Preview               o");
+        if super::review::eligible(r) {
+            actions.extend(["Rename                n", "Set verdict           m"]);
+        }
         actions
+    }
+    fn review(&mut self, action: char) -> Effect {
+        let Some(r) = self.current() else { return Effect::None };
+        if action != 'o' && !super::review::eligible(r) {
+            self.mode = Mode::Browse;
+            self.notice = "Cannot edit a blocked, nested or unreadable session".into();
+            return Effect::None;
+        }
+        let mode = match action {
+            'n' => Mode::Rename,
+            'm' => Mode::Verdict(crate::store::RESULTS.iter().position(|s| *s == r.result).unwrap_or(2)),
+            _ => Mode::Preview,
+        };
+        self.edit = LineEdit::new(if action == 'n' { &r.title } else { "" });
+        self.mode = mode;
+        self.scroll = 0;
+        if action == 'n' { Effect::None } else { Effect::Inspect }
     }
     fn parent(&mut self) {
         let Some(key) = self.current().and_then(|r| r.parent.clone()) else {
@@ -269,6 +306,15 @@ impl Picker {
     fn action(&mut self, i: usize) -> Effect {
         self.mode = Mode::Browse;
         let Some(r) = self.current() else { return Effect::None };
+        let preview = if r.blocked.is_some() { 2 } else { 5 };
+        if i >= preview {
+            return match i - preview {
+                0 => self.review('o'),
+                1 => self.review('n'),
+                2 => self.review('m'),
+                _ => Effect::None,
+            };
+        }
         let mut p = r.prefs.clone();
         match i {
             0 => return self.launch(),
@@ -280,6 +326,17 @@ impl Picker {
         Effect::Save(p)
     }
     pub fn paste(&mut self, text: &str) {
+        if matches!(self.mode, Mode::Rename | Mode::Reason) && self.edit.text.len() < 2048 {
+            self.edit.insert(
+                &text
+                    .chars()
+                    .take(512)
+                    .collect::<String>()
+                    .lines()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
         if self.mode == Mode::Search && self.query.text.len() < 2048 {
             self.query.insert(&text.chars().take(512).collect::<String>());
             self.apply();
@@ -288,13 +345,14 @@ impl Picker {
     pub fn update(&mut self, event: KeyEvent, page: usize) -> Effect {
         self.pending_parent = None;
         self.notice.clear();
-        if !matches!(self.mode, Mode::Details | Mode::Help | Mode::Confirm) {
+        if !matches!(self.mode, Mode::Preview | Mode::Details | Mode::Help | Mode::Confirm) {
             self.scroll = 0;
         }
         let key = event.code;
         if event.modifiers.contains(Mods::CONTROL) {
             match key {
                 Key::Char('c') => return Effect::Quit,
+                Key::Char('u') if matches!(self.mode, Mode::Rename | Mode::Reason) => self.edit.clear(),
                 Key::Char('u') if self.mode == Mode::Search => {
                     self.query.clear();
                     self.apply();
@@ -307,10 +365,50 @@ impl Picker {
             if self.mode == Mode::Browse {
                 return Effect::Quit;
             }
-            self.mode = Mode::Browse;
+            self.mode = if self.mode == Mode::Reason {
+                Mode::Verdict(1)
+            } else {
+                Mode::Browse
+            };
             return Effect::None;
         }
         match self.mode {
+            Mode::Preview => match key {
+                Key::Down | Key::Char('j') => self.scroll = self.scroll.saturating_add(1),
+                Key::Up | Key::Char('k') => self.scroll = self.scroll.saturating_sub(1),
+                Key::PageDown => self.scroll = self.scroll.saturating_add(page as u16),
+                Key::PageUp => self.scroll = self.scroll.saturating_sub(page as u16),
+                Key::Char(c @ ('n' | 'm')) => return self.review(c),
+                Key::Char('q' | 'o') => self.mode = Mode::Browse,
+                _ => (),
+            },
+            Mode::Rename | Mode::Reason => match key {
+                Key::Enter if self.mode == Mode::Rename && self.edit.text.trim().is_empty() => {
+                    self.notice = "Title required".into()
+                }
+                Key::Enter => return Effect::Commit,
+                Key::Left => self.edit.left(),
+                Key::Right => self.edit.right(),
+                Key::Home => self.edit.home(),
+                Key::End => self.edit.end(),
+                Key::Backspace => self.edit.backspace(),
+                Key::Delete => self.edit.delete(),
+                Key::Char(c) if self.edit.text.len() < 2048 => self.edit.insert(&c.to_string()),
+                _ => (),
+            },
+            Mode::Verdict(i) => match key {
+                Key::Down | Key::Right | Key::Tab | Key::Char('j') => self.mode = Mode::Verdict(rotate(i, 1, 3)),
+                Key::Up | Key::Left | Key::BackTab | Key::Char('k') => self.mode = Mode::Verdict(rotate(i, -1, 3)),
+                Key::Char('s' | 'ы') => self.mode = Mode::Verdict(0),
+                Key::Char('f' | 'а') => self.mode = Mode::Verdict(1),
+                Key::Char('w' | 'ц') => self.mode = Mode::Verdict(2),
+                Key::Enter if i == 1 => {
+                    self.edit = LineEdit::new(&self.preview.why);
+                    self.mode = Mode::Reason;
+                }
+                Key::Enter => return Effect::Commit,
+                _ => (),
+            },
             Mode::Search => {
                 match key {
                     Key::Tab => {
@@ -376,6 +474,7 @@ impl Picker {
                     Key::Tab => self.cycle(2, 1),
                     Key::BackTab => self.cycle(2, -1),
                     Key::Char('b') => self.parent(),
+                    Key::Char(c @ 'm'..='o') => return self.review(c),
                     Key::Char('i') if self.current().is_some() => self.mode = Mode::Details,
                     Key::Char(' ') if self.current().is_some() => self.mode = Mode::Actions(0),
                     Key::Char('a') if self.current().is_some() => return self.action(1),

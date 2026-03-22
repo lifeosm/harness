@@ -242,7 +242,10 @@ fn help(p: &Picker) -> Vec<Text> {
         ("r", "Reset search and filters"),
         ("i", "Inspect details"),
         ("b", "Select the linked parent when available"),
-        ("Space", "Resume, archive or set the origin"),
+        ("Space", "All session actions"),
+        ("o", "Preview the note and conversation"),
+        ("n", "Rename in the Logbook"),
+        ("m", "Set a verdict and optional reason"),
         ("a", "Archive / restore in harness only"),
         ("j k", "Move, PgUp/PgDn jump, g/G first/last"),
         ("Enter", "Continue in the saved directory"),
@@ -269,9 +272,103 @@ fn help(p: &Picker) -> Vec<Text> {
     lines
 }
 
-fn popup(f: &mut Frame, p: &Picker) {
+fn popup(f: &mut Frame, p: &Picker) -> u16 {
+    let mut cursor = None;
     let a = f.area();
     let (title, lines, width, hint) = match p.mode {
+        Mode::Preview | Mode::Rename | Mode::Reason | Mode::Verdict(_) => {
+            let Some(r) = p.current() else { return 0 };
+            let width = (a.width - 2).min(82);
+            let mut lines = vec![
+                Line::from(vec![
+                    badge(r.agent(), agent(r)),
+                    Span::raw(" "),
+                    badge(
+                        match r.result.as_str() {
+                            "—" => "No note",
+                            "?" => "Unreadable note",
+                            result => result,
+                        },
+                        ui::verdict_accent(&r.result),
+                    ),
+                    dim(format!("  {}", age(p.now, r.when))),
+                ]),
+                Line::raw(fit(&r.title, width as usize - 3)).bold(),
+                Line::default(),
+            ];
+            let new = r.result == "—";
+            match p.mode {
+                Mode::Preview => {
+                    for (label, text) in &p.preview.sections {
+                        lines.push(Line::from(color(*label, ui::VIOLET)).bold());
+                        lines.extend(text.lines().map(|l| Line::raw(l.to_owned())));
+                        lines.push(Line::default())
+                    }
+                    let hint = if !super::review::eligible(r) {
+                        " j/k scroll   Esc back"
+                    } else if width < 51 {
+                        " j/k scroll  n name  m mark  Esc"
+                    } else {
+                        " j/k scroll   n rename   m verdict   Esc back"
+                    };
+                    ("Preview", lines, width, hint)
+                }
+                Mode::Verdict(sel) => {
+                    for (i, label) in ["s   Success", "f   Failure", "w   Work in progress"]
+                        .iter()
+                        .enumerate()
+                    {
+                        lines.push(if i == sel {
+                            Line::styled(format!(" › {label:<24}"), accent_bg(ui::ACID)).bold()
+                        } else {
+                            Line::raw(format!("   {label}"))
+                        })
+                    }
+                    lines.push(Line::default());
+                    lines.push(Line::from(dim(match (new, sel == 2) {
+                        (true, true) => "Creates a Logbook note",
+                        (true, false) => "Creates note and queues summary",
+                        (false, true) => "Keeps the note open",
+                        (false, false) => "Queues summary on change",
+                    })));
+                    (
+                        "Set verdict",
+                        lines,
+                        width,
+                        if sel == 1 {
+                            " Enter add reason   Esc cancel"
+                        } else {
+                            " Enter save   Esc cancel"
+                        },
+                    )
+                }
+                _ => {
+                    let rename = p.mode == Mode::Rename;
+                    lines.push(Line::from(color(
+                        if rename { "NEW TITLE" } else { "WHY  ·  OPTIONAL" },
+                        ui::VIOLET,
+                    )));
+                    let (text, x) = p.edit.window(width as usize - 6);
+                    cursor = Some((2 + x as u16, lines.len() as u16));
+                    lines.push(Line::from(vec![color("› ", ui::ACID), Span::raw(text)]));
+                    lines.push(Line::default());
+                    lines.push(Line::from(dim(if new && rename {
+                        "Creates a WIP note"
+                    } else if rename {
+                        "Only the Logbook title changes"
+                    } else {
+                        "Failure · summary on change"
+                    })));
+
+                    (
+                        if rename { "Rename session" } else { "Failure reason" },
+                        lines,
+                        width,
+                        " Enter save  Ctrl+U clear  Esc",
+                    )
+                }
+            }
+        }
         Mode::Filters(sel) => {
             let mut lines = vec![];
             for (i, (name, options)) in FILTERS.iter().enumerate() {
@@ -312,11 +409,11 @@ fn popup(f: &mut Frame, p: &Picker) {
         }
         Mode::Help => ("Keyboard & sources", help(p), 62, " j/k scroll   Esc back"),
         Mode::Details => {
-            let Some(r) = p.current() else { return };
+            let Some(r) = p.current() else { return 0 };
             ("Session", details(r), 62, " j/k scroll   Esc back")
         }
         Mode::Confirm => {
-            let Some(r) = p.current() else { return };
+            let Some(r) = p.current() else { return 0 };
             let mut lines = vec![];
             if p.yolo {
                 lines.push(Line::from(color("YOLO · bypass permissions", ui::DANGER)))
@@ -325,11 +422,11 @@ fn popup(f: &mut Frame, p: &Picker) {
             lines.push(Line::raw(clean(&r.cwd.display().to_string())).bold());
             ("Resume session?", lines, 66, " y continue  j/k scroll  Esc back")
         }
-        _ => return,
+        _ => return 0,
     };
     let width = width.min(a.width - 2);
     let height = match p.mode {
-        Mode::Help | Mode::Details | Mode::Confirm => a.height.min(26),
+        Mode::Help | Mode::Details | Mode::Confirm | Mode::Preview => a.height.min(26),
         _ => (lines.len() as u16 + 3).min(a.height),
     };
     let area = Rect::new(
@@ -338,6 +435,10 @@ fn popup(f: &mut Frame, p: &Picker) {
         width,
         height,
     );
+    // At minimum size the one-column sliver behind the dialog is just noise.
+    if width + 4 >= a.width && height + 2 >= a.height {
+        f.render_widget(Clear, a);
+    }
     f.render_widget(Clear, area);
     let mut inner = box_area(f, area, title);
     inner.height -= 1;
@@ -347,16 +448,20 @@ fn popup(f: &mut Frame, p: &Picker) {
     let height = paragraph.line_count(inner.width);
     let offset = p.scroll.min(height.saturating_sub(inner.height as usize) as u16);
     f.render_widget(paragraph.scroll((offset, 0)), inner);
+    if let Some((x, y)) = cursor {
+        f.set_cursor_position((inner.x + x, inner.y + y));
+    }
+    offset
 }
 
-pub fn draw(f: &mut Frame, p: &Picker) {
+pub fn draw(f: &mut Frame, p: &Picker) -> u16 {
     let a = f.area();
     if a.width < 38 || a.height < 12 {
         f.render_widget(
             Paragraph::new("Resize to 38 x 12 or press Esc to exit.").wrap(Wrap { trim: true }),
             a,
         );
-        return;
+        return 0;
     }
     let mut head = vec![badge("harness", ui::MAGENTA), Span::raw("  Resume  ").bold()];
     if p.yolo {
@@ -415,9 +520,9 @@ pub fn draw(f: &mut Frame, p: &Picker) {
     } else if let Some(msg) = p.problem().or_else(|| p.warnings.first().cloned()) {
         color(format!(" ?  {}", clean(&msg)), ui::DANGER)
     } else if a.width < 78 {
-        dim(" Tab origin p scope v archive r reset")
+        dim(" o preview  n name  m mark  Space …")
     } else {
-        dim(" Tab origin   p projects   v archive   r reset   i details   a archive/restore")
+        dim(" o preview   n rename   m verdict   i details   Tab origin   v archive")
     };
     f.render_widget(Line::from(hint), at(a, a.height - 2));
     let keys = if a.width < 77 {
@@ -426,5 +531,5 @@ pub fn draw(f: &mut Frame, p: &Picker) {
         " Enter resume    / search    f filters    Space actions    ? help    Esc exit"
     };
     f.render_widget(Line::from(keys).bold(), at(a, a.height - 1));
-    popup(f, p);
+    popup(f, p)
 }

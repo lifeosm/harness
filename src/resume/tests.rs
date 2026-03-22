@@ -105,7 +105,10 @@ fn archive_restore_and_manual_origin_do_not_change_detection() {
 
 fn screen(p: &Picker, w: u16, h: u16) -> String {
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-    t.draw(|f| view::draw(f, p)).unwrap();
+    t.draw(|f| {
+        view::draw(f, p);
+    })
+    .unwrap();
     let b = t.backend().buffer();
     b.content
         .chunks(w as usize)
@@ -348,6 +351,19 @@ fn guide_screens_match_the_browser() {
     p.extend(rows);
     let render = |p: &Picker| serde_json::json!({ "wide": screen(p, 80, 12), "compact": screen(p, 44, 12) });
     let sessions = render(&p);
+    p.update(Char('o').into(), 4);
+    p.preview.sections = vec![
+        ("FIRST REQUEST", "Keep filters when I reopen the list.".into()),
+        ("LATEST REPLY", "Saved filters now survive a restart.".into()),
+    ];
+    let preview = render(&p);
+    p.update(Char('n').into(), 4);
+    let rename = render(&p);
+    p.update(Esc.into(), 4);
+    p.update(Char('m').into(), 4);
+    p.update(Char('s').into(), 4);
+    let verdict = render(&p);
+    p.update(Esc.into(), 4);
     p.update(Char('/').into(), 4);
     p.paste("review");
     p.update(Enter.into(), 4);
@@ -367,7 +383,7 @@ fn guide_screens_match_the_browser() {
     p.update(Char('r').into(), 4);
     p.update(Char('v').into(), 4);
     let archive = render(&p);
-    let screens = serde_json::json!({ "sessions": sessions, "hidden": hidden, "filters": filters, "agent": agent, "archive": archive });
+    let screens = serde_json::json!({ "preview": preview, "rename": rename, "verdict": verdict, "sessions": sessions, "hidden": hidden, "filters": filters, "agent": agent, "archive": archive });
     let path = "docs/app/resume/screens.json";
     if std::env::var_os("UPDATE_RESUME_SCREENS").is_some() {
         std::fs::write(path, serde_json::to_string_pretty(&screens).unwrap() + "\n").unwrap();
@@ -394,4 +410,25 @@ fn confirmation_keeps_permission_mode_visible_and_long_paths_scrollable() {
     assert!(s.contains("destination"), "{s}");
     assert_eq!(p.mode, Mode::Confirm);
     assert!(matches!(p.update(Esc.into(), 4), Effect::None));
+}
+
+#[test]
+fn review_edits_are_explicit_and_unreadable_notes_cannot_be_overwritten() {
+    let mut p = picker();
+    p.update(Char('m').into(), 4);
+    p.update(Char('а').into(), 4);
+    p.update(Enter.into(), 4);
+    assert_eq!(p.mode, Mode::Reason);
+    p.paste("one\ntwo");
+    assert_eq!(p.edit.text, "one two");
+    assert!(matches!(p.update(Enter.into(), 4), Effect::Commit));
+    p.update(Esc.into(), 4);
+    assert_eq!(p.mode, Mode::Verdict(1));
+    p.update(Esc.into(), 4);
+    let i = p.visible[p.pos];
+    p.rows[i].result = "?".into();
+    p.update(Char('n').into(), 4);
+    assert_eq!(p.mode, Mode::Browse);
+    p.update(Char('o').into(), 4);
+    assert!(screen(&p, 38, 12).contains("Unreadable note"));
 }

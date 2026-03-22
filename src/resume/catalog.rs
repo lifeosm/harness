@@ -64,9 +64,29 @@ pub struct Row {
     pub blocked: Option<&'static str>,
     pub file: Option<PathBuf>,
     pub search: String,
+    pub revision: Option<[u8; 32]>,
+    pub rollout: Option<PathBuf>,
 }
 
 impl Row {
+    pub fn reindex(&mut self) {
+        let r = self;
+        r.search = format!(
+            "{} {} {} {} {} {} {}",
+            r.title,
+            r.key,
+            r.project,
+            r.cwd.display(),
+            r.model,
+            r.result,
+            r.parent.as_deref().unwrap_or("")
+        )
+        .to_lowercase();
+        for dir in &r.workspaces {
+            r.search.push(' ');
+            r.search.push_str(&dir.to_string_lossy().to_lowercase());
+        }
+    }
     pub fn agent(&self) -> &str {
         store::split_key(&self.key).0
     }
@@ -118,7 +138,7 @@ fn valid_key(k: &str) -> bool {
     matches!(agent, "agy" | "claude" | "codex") && valid(id)
 }
 
-fn regular(path: &Path) -> Result<File> {
+pub(super) fn regular(path: &Path) -> Result<File> {
     let f = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -126,7 +146,7 @@ fn regular(path: &Path) -> Result<File> {
     ensure!(f.metadata()?.is_file(), "Not a regular file");
     Ok(f)
 }
-fn read_small(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn read_small(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     regular(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= limit, "File too large");
@@ -259,6 +279,7 @@ impl Index {
         r.children = self.children.get(&r.key).map_or(0, HashSet::len);
         r.result = if self.broken.contains(&r.key) { "?" } else { "—" }.into();
         if let Some(n) = n {
+            r.revision = Some(super::review::revision(n, &r.key));
             let d = n.data()?;
             r.result = n
                 .get("result")
@@ -302,21 +323,7 @@ impl Index {
             Ok(p) => r.prefs = p,
             Err(_) => r.blocked = Some("Unreadable harness preferences"),
         }
-        r.search = format!(
-            "{} {} {} {} {} {} {}",
-            r.title,
-            r.key,
-            r.project,
-            r.cwd.display(),
-            r.model,
-            r.result,
-            r.parent.as_deref().unwrap_or("")
-        )
-        .to_lowercase();
-        for dir in &r.workspaces {
-            r.search.push(' ');
-            r.search.push_str(&dir.to_string_lossy().to_lowercase());
-        }
+        r.reindex();
         Some(r)
     }
 }
