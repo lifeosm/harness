@@ -1,6 +1,6 @@
 [package]
 name = "harness"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 description = "Mark Antigravity CLI, Codex and Claude Code sessions with a human verdict and keep them as notes"
 license = "MIT"

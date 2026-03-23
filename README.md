@@ -2,7 +2,7 @@
 
 A thin harness for Antigravity CLI and Codex. Mark each session as success, failure or work in progress. Your Logbook keeps the verdict, a note and the command to resume the conversation.
 
-**[v0.4.1 — Find hidden sessions.](https://harness.octolab.org/changelog/v0.4.1/)** If you are upgrading from v0.2.x, run `harness hooks install` once to add Antigravity CLI. [Claude Code compatibility](#claude-code-compatibility) includes existing notes and resume commands.
+**[v0.5.0 — Review sessions in place.](https://harness.octolab.org/changelog/v0.5.0/)** If you are upgrading from v0.2.x, run `harness hooks install` once to add Antigravity CLI. [Claude Code compatibility](#claude-code-compatibility) includes existing notes and resume commands.
 
 harness is part of [LifeOS](https://github.com/lifeosm). Its sibling [AgentOS](https://github.com/lifeosm/agentos) is in early design.
 

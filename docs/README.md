@@ -45,7 +45,7 @@ node .github/scripts/site.mjs smoke http://localhost:4173/ --retries 0   # in an
 | `components/effects.jsx` | Reveal on scroll, decoding headings, progress beam, pointer glow, tilt |
 | `public/thumb.png` | The social preview and the picture of the release announcement, rendered from `scripts/thumb.html` |
 
-v0.4.1 tracks Antigravity CLI and Codex and retains Claude Code compatibility.
+v0.5.0 tracks Antigravity CLI and Codex and retains Claude Code compatibility.
 Keep samples of future features labelled as plans. Check facts about each
 agent against its documentation before stating them.
 
