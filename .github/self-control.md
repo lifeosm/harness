@@ -65,6 +65,14 @@ is proven or moved into an issue.
   before starting the agent. File any mismatch with the CLI version and
   launch mode.
 
+- [ ] **On the first installed v0.5.0 build**, repeat the review flow from
+  [HRNS-37](issues/HRNS-37.md) and [HRNS-38](issues/HRNS-38.md) in each
+  live CLI. Use disposable conversations. Preview and rename one, mark it
+  and confirm the name survives the summary. Reopen another by exact ID,
+  leave without a turn and skip the single card. Check that no note was
+  created and the terminal still works. File any mismatch with the CLI
+  version and the launch command, omitting conversation content.
+
 ## Decisions waiting
 
 - [ ] **Open from v0.3.0 planning**, review the visual report "harness v0.2.0:
