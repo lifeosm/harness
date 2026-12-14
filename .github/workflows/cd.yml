@@ -161,7 +161,7 @@ jobs:
       # checks the gate, writes the Formula and catalog/harness/ in one
       # commit signed as the App and tags it harness--vX.Y.Z
       - name: Publish the Formula to the tap
-        uses: octomation/brew-action@ac33e2ed04d84d0d97bb5014752a2c50ad7d156d # v0.1.0
+        uses: octomation/brew-action@9c5fafacda305be013d821426d9347547484df3f # v0.2.3
         with:
           token: ${{ steps.tap.outputs.token }}
           formula: dist/homebrew/Formula/harness.rb
