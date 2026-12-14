@@ -191,7 +191,7 @@ jobs:
           owner: octopot
           repositories: kamil.samigullin.info
       - name: Announce the release
-        uses: octomation/changelog-action@4f8399a43cc6147a7ac1a1017f378b66cce0b7f0 # v0.1.0
+        uses: octomation/changelog-action@8fe00c7879e1349929441f8e6fbe4f65b1590d7c # v0.2.1
         with:
           token: ${{ steps.changelog.outputs.token }}
           catalog-repository: octopot/kamil.samigullin.info
@@ -209,7 +209,7 @@ jobs:
           owner: octolab
           repositories: changelog
       - name: Announce the release in the changelog of the line
-        uses: octomation/changelog-action@4f8399a43cc6147a7ac1a1017f378b66cce0b7f0 # v0.1.0
+        uses: octomation/changelog-action@8fe00c7879e1349929441f8e6fbe4f65b1590d7c # v0.2.1
         with:
           token: ${{ steps.line.outputs.token }}
           catalog-repository: octolab/changelog
