@@ -49,7 +49,7 @@ jobs:
       # hub:link:brew v1
       - name: Link brew
         continue-on-error: true
-        uses: octomation/brew-action@0a5df22ca9608a76a20a15f7a73294629a96e519 # v0.3.0
+        uses: octomation/brew-action@945e7c12981a9aca88ec0a66b38658cd8180f960 # v0.3.3
         with:
           command: link
           tag: ${{ needs.tag.outputs.tag }}
@@ -109,7 +109,7 @@ jobs:
           private-key: ${{ secrets.OCTOLAB_RELEASER_KEY }}
           owner: octolab
           repositories: homebrew-tap
-      - uses: octomation/brew-action@0a5df22ca9608a76a20a15f7a73294629a96e519 # v0.3.0
+      - uses: octomation/brew-action@945e7c12981a9aca88ec0a66b38658cd8180f960 # v0.3.3
         with:
           command: publish
           tag: ${{ needs.tag.outputs.tag }}
