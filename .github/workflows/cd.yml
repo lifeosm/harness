@@ -54,7 +54,7 @@ jobs:
       - name: Check the release note and picture
         id: note
         if: github.event_name == 'push'
-        uses: octomation/changelog-action@b8f84e5eb6426046b8c981df3b0ed41fc1a4f7e2 # v0.4.1
+        uses: octomation/changelog-action@63a1a88ffce36c66c8f974c0628aa009e2398e07 # v0.4.5
         with:
           command: check
           tag: ${{ github.ref_name }}
